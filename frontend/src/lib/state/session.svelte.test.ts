@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { errorResponse, jsonResponse, stubFetch } from '../api/fetch-stub.ts';
+import { errorResponse, jsonResponse, stubFetch } from '../testing/fetch-stub.ts';
 import { session } from './session.svelte.ts';
 import type { Session } from '../api/types.ts';
 
@@ -90,5 +90,25 @@ test('changePassword() clears session.current', async () => {
 
 	await session.changePassword({ currentPassword: 'hunter2', newPassword: 'hunter3', newPasswordConfirmation: 'hunter3' });
 
+	expect(session.current).toBeNull();
+});
+
+test('authenticate() trims and uppercases the default currency sent on registration', async () => {
+	const calls = stubFetch((url) =>
+		url === '/api/auth/register' || url === '/api/auth/login' ? jsonResponse(null) : errorResponse(404)
+	);
+
+	await session.authenticate({ mode: 'register', email: 'ada@example.com', password: 'hunter2', defaultCurrency: ' eur ' });
+
+	const register = calls.find((call) => call.url === '/api/auth/register');
+	expect(register?.body).toEqual({ email: 'ada@example.com', password: 'hunter2', defaultCurrency: 'EUR' });
+});
+
+test('authenticate() rejects and leaves the session empty when login fails', async () => {
+	stubFetch((url) => (url === '/api/auth/login' ? errorResponse(401) : errorResponse(404)));
+
+	await expect(
+		session.authenticate({ mode: 'sign-in', email: 'ada@example.com', password: 'wrong', defaultCurrency: '' })
+	).rejects.toMatchObject({ status: 401 });
 	expect(session.current).toBeNull();
 });

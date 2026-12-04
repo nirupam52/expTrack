@@ -136,7 +136,7 @@
 		}
 	}
 
-	function isBadRequest(cause: unknown): cause is HttpError {
+	function isBadRequest(cause: unknown): cause is HttpError & { status: 400 } {
 		return cause instanceof HttpError && cause.status === 400;
 	}
 

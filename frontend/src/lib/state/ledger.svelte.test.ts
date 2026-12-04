@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { errorResponse, jsonResponse, stubFetch } from '../api/fetch-stub.ts';
+import { errorResponse, jsonResponse, stubFetch } from '../testing/fetch-stub.ts';
 import { ledger } from './ledger.svelte.ts';
 import type { Category, Dashboard, Expense, ExpenseDraft, ExpenseHistoryFilters, ExpensePage } from '../api/types.ts';
 
