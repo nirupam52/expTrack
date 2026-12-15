@@ -1,4 +1,4 @@
-import type { Expense } from '$lib/api/types';
+import type { Expense } from '#lib/api/types.ts';
 
 export function formatCurrency({ amountMinor, currency }: Pick<Expense, 'amountMinor' | 'currency'>) {
 	const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency });

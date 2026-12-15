@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { Category, ExpenseDraft } from '$lib/api/types';
-	import { today } from '$lib/utils/date';
+	import type { Category, ExpenseDraft } from '#lib/api/types.ts';
+	import { today } from '#lib/utils/date.ts';
 
 	let { categories, initial, submitting, error, submitLabel = 'Save expense', onCancel, onDirty, onSubmit }: {
 		categories: Category[];

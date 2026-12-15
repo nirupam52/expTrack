@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatCurrency } from '$lib/utils/format-currency';
+	import { formatCurrency } from '#lib/utils/format-currency.ts';
 
 	type CategoryRow = { category: { categoryId: number; amountMinor: string }; share: number };
 

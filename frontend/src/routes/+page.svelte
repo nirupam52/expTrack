@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { HttpError } from '$lib/api/client';
-	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft, ExpenseHistoryFilters } from '$lib/api/types';
-	import { session as sessionStore } from '$lib/state/session.svelte';
-	import { ledger } from '$lib/state/ledger.svelte';
-	import AuthForm from '$lib/components/AuthForm.svelte';
-	import AccountSettings from '$lib/components/AccountSettings.svelte';
-	import Dashboard from '$lib/components/Dashboard.svelte';
-	import ExpenseHistory from '$lib/components/ExpenseHistory.svelte';
-	import ExpenseForm from '$lib/components/ExpenseForm.svelte';
-	import { today } from '$lib/utils/date';
-	import { amountForInput } from '$lib/utils/format-currency';
+	import { HttpError } from '#lib/api/client.ts';
+	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft, ExpenseHistoryFilters } from '#lib/api/types.ts';
+	import { session as sessionStore } from '#lib/state/session.svelte.ts';
+	import { ledger } from '#lib/state/ledger.svelte.ts';
+	import AuthForm from '#lib/components/AuthForm.svelte';
+	import AccountSettings from '#lib/components/AccountSettings.svelte';
+	import Dashboard from '#lib/components/Dashboard.svelte';
+	import ExpenseHistory from '#lib/components/ExpenseHistory.svelte';
+	import ExpenseForm from '#lib/components/ExpenseForm.svelte';
+	import { today } from '#lib/utils/date.ts';
+	import { amountForInput } from '#lib/utils/format-currency.ts';
 
 	type Toast = {
 		id: number;

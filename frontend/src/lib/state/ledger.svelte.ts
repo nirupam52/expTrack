@@ -15,7 +15,7 @@ import {
 /**
  * The seam for the personal expense ledger: categories, the dashboard summary,
  * paginated history, and expense CRUD. Callers read `ledger.categories`
- * reactively and call the methods below instead of hitting `$lib/api/client`
+ * reactively and call the methods below instead of hitting `#lib/api/client.ts`
  * directly.
  */
 class LedgerStore {

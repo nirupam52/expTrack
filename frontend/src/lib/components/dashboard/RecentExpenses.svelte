@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { Expense } from '$lib/api/types';
-	import { formatCurrency } from '$lib/utils/format-currency';
+	import type { Expense } from '#lib/api/types.ts';
+	import { formatCurrency } from '#lib/utils/format-currency.ts';
 
 	let { expenses, names, onViewHistory }: {
 		expenses: Expense[];

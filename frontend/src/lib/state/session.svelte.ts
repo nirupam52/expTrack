@@ -5,7 +5,7 @@ import { sessionSchema, type AccountPasswords, type AuthSubmission, type Session
  * The seam for everything about the authenticated account: who is signed in,
  * signing in/out/up, and the account settings that live on the session (default
  * currency, password). Callers read `session.current` reactively and call the
- * methods below instead of hitting `$lib/api/client` directly.
+ * methods below instead of hitting `#lib/api/client.ts` directly.
  */
 class SessionStore {
 	current = $state<Session | null>(null);

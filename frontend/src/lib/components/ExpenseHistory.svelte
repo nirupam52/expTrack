@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import type { Expense, ExpenseHistoryFilters } from '$lib/api/types';
-	import { formatCurrency } from '$lib/utils/format-currency';
-	import { ledger } from '$lib/state/ledger.svelte';
+	import type { Expense, ExpenseHistoryFilters } from '#lib/api/types.ts';
+	import { formatCurrency } from '#lib/utils/format-currency.ts';
+	import { ledger } from '#lib/state/ledger.svelte.ts';
 
 	let { initialFilters, reloadVersion, onEdit, onDelete, onFiltersChange }: {
 		initialFilters: ExpenseHistoryFilters;

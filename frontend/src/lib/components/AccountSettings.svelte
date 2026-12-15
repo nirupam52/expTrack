@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { AccountPasswords } from '$lib/api/types';
-	import { session } from '$lib/state/session.svelte';
+	import type { AccountPasswords } from '#lib/api/types.ts';
+	import { session } from '#lib/state/session.svelte.ts';
 
 	let {
 		savingCurrency,
