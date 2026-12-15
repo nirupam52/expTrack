@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import type { Dashboard } from '$lib/api/types';
-	import { categoryShares } from '$lib/utils/category-shares';
-	import { ledger } from '$lib/state/ledger.svelte';
-	import { session } from '$lib/state/session.svelte';
+	import type { Dashboard } from '#lib/api/types.ts';
+	import { categoryShares } from '#lib/utils/category-shares.ts';
+	import { ledger } from '#lib/state/ledger.svelte.ts';
+	import { session } from '#lib/state/session.svelte.ts';
 	import CategoryBreakdown from './dashboard/CategoryBreakdown.svelte';
 	import DashboardHeading from './dashboard/DashboardHeading.svelte';
 	import MonthTotal from './dashboard/MonthTotal.svelte';

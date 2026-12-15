@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Dashboard } from '$lib/api/types';
+	import type { Dashboard } from '#lib/api/types.ts';
 
 	let { title, currencies, currency, selectedCurrency = $bindable(''), onAddExpense }: {
 		title: string;

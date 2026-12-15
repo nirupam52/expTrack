@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { AuthSubmission } from '$lib/api/types';
+	import type { AuthSubmission } from '#lib/api/types.ts';
 
 	let { submitting, error, notice = '', onSubmit, onModeChange }: { submitting: boolean; error: string; notice?: string; onSubmit: (submission: AuthSubmission) => void; onModeChange: () => void } = $props();
 

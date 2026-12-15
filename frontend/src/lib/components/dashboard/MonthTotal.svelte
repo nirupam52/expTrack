@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatCurrency } from '$lib/utils/format-currency';
+	import { formatCurrency } from '#lib/utils/format-currency.ts';
 
 	let { total, currencyLabel, categoryCount }: {
 		total: string;
