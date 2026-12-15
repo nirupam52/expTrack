@@ -43,7 +43,8 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "21"
+          # Adoptium's API exposes Temurin 25.0.5.1+2 under this SemVer.
+          java-version: "25.0.5+100000002.0.LTS"
           cache: maven
       - run: mvn -B verify
 
