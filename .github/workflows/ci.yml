@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'migration/go-*']
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -62,7 +62,11 @@ jobs:
           curl -fsS --retry 5 --retry-connrefused "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
           asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
           test -n "$asset"
-          curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js"
+          content_type=$(curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js" -w '%{content_type}')
+          case "${content_type%%;*}" in
+            text/javascript|application/javascript) ;;
+            *) echo "Expected JavaScript for $asset, got $content_type" >&2; exit 1 ;;
+          esac
           test -s "$RUNNER_TEMP/exptrack-app.js"
           test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/auth/session")" = 404
 

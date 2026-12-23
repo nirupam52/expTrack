@@ -27,7 +27,9 @@ docker build --target go-preview -t exptrack-go-preview .
 docker run --rm -p 127.0.0.1:18080:8080 exptrack-go-preview
 ```
 
-Open http://localhost:18080. To export the Linux binary instead, use:
+Open http://localhost:18080. Expect “Unable to load your ledger” because this preview has no API.
+
+To export the Linux binary instead, use:
 
 ```sh
 docker build --target go-preview --output type=local,dest=./dist .
