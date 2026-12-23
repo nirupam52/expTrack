@@ -106,7 +106,11 @@ func TestBrowserAuth(t *testing.T) {
 		}
 		api.getSession(t, browser, nil, http.StatusUnauthorized)
 
-		login := api.login(t, browser, nil, token, strings.ToUpper(email), password, http.StatusNoContent)
+		loginEmail := strings.ToUpper(email)
+		if foldsDifferently {
+			loginEmail = variant
+		}
+		login := api.login(t, browser, nil, token, loginEmail, password, http.StatusNoContent)
 		authenticatedCookie := login.cookie(t, anonymousCookie.Name)
 		if authenticatedCookie.Value == "" || authenticatedCookie.Value == anonymousCookie.Value {
 			t.Fatal("successful login did not rotate the session cookie")

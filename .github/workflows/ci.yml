@@ -53,10 +53,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Verify embedded frontend and PostgreSQL auth
+        shell: bash
         run: |
           docker build --target go-preview -t exptrack-go-preview .
           docker build --target go-build -t exptrack-go-test .
           cleanup() {
+            if (( $? != 0 )); then
+              docker logs exptrack-go-preview || true
+              docker logs exptrack-go-db || true
+            fi
             docker rm -f exptrack-go-preview exptrack-go-db >/dev/null 2>&1 || true
             docker network rm exptrack-go-ci >/dev/null 2>&1 || true
           }
@@ -74,7 +79,7 @@ jobs:
             -e EXPTRACK_GO_DATABASE_URL="$db_url" -e EXPTRACK_SESSION_COOKIE_SECURE=false \
             -p 127.0.0.1:18080:8080 exptrack-go-preview
           base_url=http://127.0.0.1:18080
-          test "$(curl -fsS --retry 5 --retry-connrefused "$base_url/actuator/health")" = '{"status":"UP"}'
+          test "$(curl -fsS --max-time 3 --retry 5 --retry-all-errors "$base_url/actuator/health")" = '{"status":"UP"}'
           curl -fsS "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
           asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
           test -n "$asset"
@@ -84,7 +89,6 @@ jobs:
             *) echo "Expected JavaScript for $asset, got $content_type" >&2; exit 1 ;;
           esac
           test -s "$RUNNER_TEMP/exptrack-app.js"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/auth/session")" = 401
           docker run --rm --network exptrack-go-ci -e CGO_ENABLED=0 \
             -e EXPTRACK_TEST_URL=http://exptrack-go-preview:8080 -e EXPTRACK_TEST_DATABASE_URL="$db_url" \
             exptrack-go-test go test -count=1 ./...

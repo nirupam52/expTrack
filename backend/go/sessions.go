@@ -23,11 +23,12 @@ type browserSession struct {
 	token     string
 	userID    int64
 	expiresAt time.Time
+	node      *list.Element
 }
 
 type sessions struct {
 	mu        sync.Mutex
-	byID      map[string]*list.Element
+	byID      map[string]*browserSession
 	anonymous list.List
 	signedIn  list.List
 	secure    bool
@@ -35,15 +36,15 @@ type sessions struct {
 }
 
 func newSessions(secure bool) *sessions {
-	return &sessions{byID: make(map[string]*list.Element), secure: secure, now: time.Now}
+	return &sessions{byID: make(map[string]*browserSession), secure: secure, now: time.Now}
 }
 
 func (s *sessions) csrf(w http.ResponseWriter, r *http.Request) string {
 	id := sessionID(r)
 	s.mu.Lock()
 	now := s.now()
-	if element, session := s.active(id, now); session != nil {
-		s.touch(element, session, now)
+	if session := s.active(id, now); session != nil {
+		s.touch(session, now)
 		s.mu.Unlock()
 		return session.token
 	}
@@ -54,35 +55,27 @@ func (s *sessions) csrf(w http.ResponseWriter, r *http.Request) string {
 }
 
 func (s *sessions) acceptsCSRF(r *http.Request) bool {
-	id, token := sessionID(r), r.Header.Get("X-CSRF-TOKEN")
-	if id == "" || len(token) != sessionSecretLen {
-		return false
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	element, session := s.active(id, now)
-	if session == nil || !session.matches(token) {
+	session := s.withCSRF(r, now)
+	if session == nil {
 		return false
 	}
-	s.touch(element, session, now)
+	s.touch(session, now)
 	return true
 }
 
 func (s *sessions) signIn(w http.ResponseWriter, r *http.Request, userID int64) bool {
-	previousID, token := sessionID(r), r.Header.Get("X-CSRF-TOKEN")
-	if previousID == "" || len(token) != sessionSecretLen {
-		return false
-	}
 	s.mu.Lock()
 	now := s.now()
-	element, previous := s.active(previousID, now)
-	if previous == nil || !previous.matches(token) {
+	previous := s.withCSRF(r, now)
+	if previous == nil {
 		s.mu.Unlock()
 		return false
 	}
 	// Revalidate and replace under the same lock so only one request can rotate this ID.
-	s.remove(element, previous)
+	s.remove(previous)
 	id, _ := s.create(userID, now)
 	s.mu.Unlock()
 	s.setCookie(w, id, 0)
@@ -97,19 +90,19 @@ func (s *sessions) userID(r *http.Request) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	element, session := s.active(id, now)
+	session := s.active(id, now)
 	if session == nil || session.userID == 0 {
 		return 0
 	}
-	s.touch(element, session, now)
+	s.touch(session, now)
 	return session.userID
 }
 
 func (s *sessions) signOut(w http.ResponseWriter, r *http.Request) {
 	if id := sessionID(r); id != "" {
 		s.mu.Lock()
-		if element := s.byID[id]; element != nil {
-			s.remove(element, element.Value.(*browserSession))
+		if session := s.byID[id]; session != nil {
+			s.remove(session)
 		}
 		s.mu.Unlock()
 	}
@@ -117,25 +110,28 @@ func (s *sessions) signOut(w http.ResponseWriter, r *http.Request) {
 }
 
 // Session index and expiry lists are always accessed under s.mu.
-func (s *sessions) active(id string, now time.Time) (*list.Element, *browserSession) {
-	element := s.byID[id]
-	if element == nil {
-		return nil, nil
+func (s *sessions) withCSRF(r *http.Request, now time.Time) *browserSession {
+	session := s.active(sessionID(r), now)
+	if session != nil && subtle.ConstantTimeCompare([]byte(session.token), []byte(r.Header.Get("X-CSRF-TOKEN"))) == 1 {
+		return session
 	}
-	session := element.Value.(*browserSession)
-	if !now.Before(session.expiresAt) {
-		s.remove(element, session)
-		return nil, nil
+	return nil
+}
+
+func (s *sessions) active(id string, now time.Time) *browserSession {
+	session := s.byID[id]
+	if session != nil && !now.Before(session.expiresAt) {
+		s.remove(session)
+		return nil
 	}
-	return element, session
+	return session
 }
 
 func (s *sessions) create(userID int64, now time.Time) (string, string) {
 	s.prune(&s.anonymous, now)
 	s.prune(&s.signedIn, now)
 	if userID == 0 && s.anonymous.Len() == maxAnonymous {
-		oldest := s.anonymous.Front()
-		s.remove(oldest, oldest.Value.(*browserSession))
+		s.remove(s.anonymous.Front().Value.(*browserSession))
 	}
 
 	for {
@@ -144,7 +140,8 @@ func (s *sessions) create(userID int64, now time.Time) (string, string) {
 			session := &browserSession{
 				id: id, token: newSessionSecret(), userID: userID, expiresAt: now.Add(sessionIdleTime),
 			}
-			s.byID[id] = s.expiryList(userID).PushBack(session)
+			session.node = s.expiryList(userID).PushBack(session)
+			s.byID[id] = session
 			return id, session.token
 		}
 	}
@@ -157,14 +154,14 @@ func (s *sessions) expiryList(userID int64) *list.List {
 	return &s.signedIn
 }
 
-func (s *sessions) touch(element *list.Element, session *browserSession, now time.Time) {
+func (s *sessions) touch(session *browserSession, now time.Time) {
 	session.expiresAt = now.Add(sessionIdleTime)
-	s.expiryList(session.userID).MoveToBack(element)
+	s.expiryList(session.userID).MoveToBack(session.node)
 }
 
-func (s *sessions) remove(element *list.Element, session *browserSession) {
+func (s *sessions) remove(session *browserSession) {
 	delete(s.byID, session.id)
-	s.expiryList(session.userID).Remove(element)
+	s.expiryList(session.userID).Remove(session.node)
 }
 
 func (s *sessions) prune(expiry *list.List, now time.Time) {
@@ -173,7 +170,7 @@ func (s *sessions) prune(expiry *list.List, now time.Time) {
 		if now.Before(session.expiresAt) {
 			return
 		}
-		s.remove(element, session)
+		s.remove(session)
 	}
 }
 
@@ -187,10 +184,6 @@ func (s *sessions) setCookie(w http.ResponseWriter, id string, maxAge int) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
-}
-
-func (s browserSession) matches(token string) bool {
-	return subtle.ConstantTimeCompare([]byte(s.token), []byte(token)) == 1
 }
 
 func sessionID(r *http.Request) string {

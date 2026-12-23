@@ -1,11 +1,12 @@
 package main
 
 import (
-	"container/list"
 	"net/http"
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/hashicorp/golang-lru/v2/simplelru"
 )
 
 const (
@@ -20,26 +21,22 @@ type authClient struct {
 }
 
 type authAttempts struct {
-	client    authClient
 	windowEnd time.Time
 	count     int
 }
 
 type authLimiter struct {
-	mu     sync.Mutex
-	byKey  map[authClient]*list.Element
-	recent list.List
-	now    func() time.Time
+	mu    sync.Mutex
+	cache *simplelru.LRU[authClient, authAttempts]
+	now   func() time.Time
 }
 
 func newAuthLimiter() *authLimiter {
-	return &authLimiter{byKey: make(map[authClient]*list.Element), now: time.Now}
+	cache, _ := simplelru.NewLRU[authClient, authAttempts](authMaxKeys, nil)
+	return &authLimiter{cache: cache, now: time.Now}
 }
 
 func (l *authLimiter) accepts(r *http.Request) bool {
-	if r.Method != http.MethodPost || (r.URL.Path != "/api/auth/login" && r.URL.Path != "/api/auth/register") {
-		return true
-	}
 	ipPort, err := netip.ParseAddrPort(r.RemoteAddr)
 	ip := ipPort.Addr()
 	if err != nil {
@@ -50,33 +47,14 @@ func (l *authLimiter) accepts(r *http.Request) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if elem, ok := l.byKey[client]; ok {
-		l.recent.MoveToFront(elem)
-		attempts := elem.Value.(*authAttempts)
-		if !now.Before(attempts.windowEnd) {
-			attempts.windowEnd, attempts.count = now.Add(authWindow), 1
-			return true
-		}
-		if attempts.count == authMaxAttempts {
-			return false
-		}
-		attempts.count++
-		return true
+	attempts, ok := l.cache.Get(client)
+	if !ok || !now.Before(attempts.windowEnd) {
+		attempts = authAttempts{windowEnd: now.Add(authWindow)}
 	}
-
-	// Match the Java limiter's least-recently-used eviction, including rejected requests.
-	attempts := authAttempts{client: client, windowEnd: now.Add(authWindow), count: 1}
-	if len(l.byKey) == authMaxKeys {
-		elem := l.recent.Back()
-		old := elem.Value.(*authAttempts)
-		delete(l.byKey, old.client)
-		*old = attempts
-		l.recent.MoveToFront(elem)
-		l.byKey[client] = elem
-	} else {
-		entry := new(authAttempts)
-		*entry = attempts
-		l.byKey[client] = l.recent.PushFront(entry)
+	if attempts.count == authMaxAttempts {
+		return false
 	}
+	attempts.count++
+	l.cache.Add(client, attempts)
 	return true
 }

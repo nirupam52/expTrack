@@ -29,6 +29,11 @@ type accounts struct {
 	pool *pgxpool.Pool
 }
 
+type credentials struct {
+	ID   int64
+	Hash string
+}
+
 type accountSession struct {
 	Email           string  `json:"email"`
 	DefaultCurrency string  `json:"defaultCurrency"`
@@ -66,56 +71,50 @@ func (a *accounts) register(ctx context.Context, email, password, currency strin
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	email = normalizeAccountEmail(email)
-	tx, err := a.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return fmt.Errorf("begin registration: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	// Serialize Go registrations that match Java's case-insensitive lookup.
-	// The existing lower(email) index remains the backstop for other writers.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(upper($1), 0))`, email); err != nil {
-		return fmt.Errorf("lock registration: %w", err)
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO users (email, password_hash, default_currency, created_at)
-		SELECT $1, $2, $3, $4
-		WHERE NOT EXISTS (SELECT 1 FROM users WHERE upper(email) = upper($1))
-		ON CONFLICT (lower(email)) DO NOTHING`,
-		email, string(hash), currency, time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return fmt.Errorf("register account: %w", err)
-	}
-	return tx.Commit(ctx)
+	email = cases.Lower(language.Und).String(trimEmail(email))
+	return pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// Serialize Go registrations that match Java's case-insensitive lookup.
+		// The existing lower(email) index remains the backstop for other writers.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(upper($1), 0))`, email); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO users (email, password_hash, default_currency, created_at)
+			SELECT $1, $2, $3, $4
+			WHERE NOT EXISTS (SELECT 1 FROM users WHERE upper(email) = upper($1))
+			ON CONFLICT (lower(email)) DO NOTHING`,
+			email, string(hash), currency, time.Now().UTC().Format(time.RFC3339Nano))
+		return err
+	})
 }
 
 func (a *accounts) authenticate(ctx context.Context, email, password string) (int64, error) {
-	var id int64
-	var hash string
-	err := a.pool.QueryRow(ctx, `
-		SELECT id, password_hash FROM users WHERE lower(email) = lower($1) AND id <> 0`,
-		normalizeAccountEmail(email)).Scan(&id, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		hash = dummyPasswordHash
-	} else if err != nil {
+	// Match Spring Data's IgnoreCase lookup, including database collation.
+	rows, err := a.pool.Query(ctx, `
+		SELECT id, password_hash FROM users WHERE upper(email) = upper($1) AND id <> 0 LIMIT 2`,
+		trimEmail(email))
+	if err != nil {
+		return 0, fmt.Errorf("look up credentials: %w", err)
+	}
+	account, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[credentials])
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, pgx.ErrTooManyRows):
+		account = credentials{Hash: dummyPasswordHash}
+	case err != nil:
 		return 0, fmt.Errorf("look up credentials: %w", err)
 	}
 
-	err = bcrypt.CompareHashAndPassword([]byte(hash), bcryptPassword(password))
-	if id == 0 || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+	err = bcrypt.CompareHashAndPassword([]byte(account.Hash), bcryptPassword(password))
+	if account.ID == 0 || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 		return 0, errInvalidCredentials
 	}
 	if err != nil {
 		return 0, fmt.Errorf("verify stored password hash: %w", err)
 	}
-	return id, nil
+	return account.ID, nil
 }
 
 func (a *accounts) session(ctx context.Context, userID int64) (accountSession, error) {
-	if userID == 0 {
-		return accountSession{}, errAccountNotFound
-	}
 	var session accountSession
 	err := a.pool.QueryRow(ctx, `SELECT email, default_currency, created_at FROM users WHERE id = $1`, userID).
 		Scan(&session.Email, &session.DefaultCurrency, &session.CreatedAt)
@@ -128,10 +127,9 @@ func (a *accounts) session(ctx context.Context, userID int64) (accountSession, e
 	return session, nil
 }
 
-func normalizeAccountEmail(email string) string {
+func trimEmail(email string) string {
 	// Java's String.trim removes only characters U+0000 through U+0020.
-	email = strings.TrimFunc(email, func(r rune) bool { return r <= ' ' })
-	return cases.Lower(language.Und).String(email)
+	return strings.TrimFunc(email, func(r rune) bool { return r <= ' ' })
 }
 
 func bcryptPassword(password string) []byte {
