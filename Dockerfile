@@ -9,7 +9,7 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 FROM frontend-development AS frontend-build
 RUN npm run build
 
-FROM golang:1.26-alpine AS go-build
+FROM golang:1.27.5-alpine AS go-build
 WORKDIR /src
 COPY backend/go/ ./
 COPY --from=frontend-build /app/build ./web

@@ -1,3 +1,3 @@
 module github.com/nirupam52/expTrack/backend/go
 
-go 1.26.0
+go 1.27.5
