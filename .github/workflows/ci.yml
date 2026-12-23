@@ -47,6 +47,25 @@ jobs:
           cache: maven
       - run: mvn -B verify
 
+  go-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Verify embedded frontend in the Go binary
+        run: |
+          docker build --target go-preview -t exptrack-go-preview .
+          trap 'docker rm -f exptrack-go-preview' EXIT
+          docker run --detach --name exptrack-go-preview --read-only \
+            -p 127.0.0.1:18080:8080 exptrack-go-preview
+          base_url=http://127.0.0.1:18080
+          curl -fsS --retry 5 --retry-connrefused "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
+          asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
+          test -n "$asset"
+          curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js"
+          test -s "$RUNNER_TEMP/exptrack-app.js"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/auth/session")" = 404
+
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 20

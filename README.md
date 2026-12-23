@@ -18,6 +18,23 @@ To reset to an empty database, stop the stack and remove its volumes:
 docker compose down --volumes
 ```
 
+## Preview the Go build
+
+This build serves the frontend files only. Use the standard Compose stack for the working app.
+
+```sh
+docker build --target go-preview -t exptrack-go-preview .
+docker run --rm -p 127.0.0.1:18080:8080 exptrack-go-preview
+```
+
+Open http://localhost:18080. To export the Linux binary instead, use:
+
+```sh
+docker build --target go-preview --output type=local,dest=./dist .
+```
+
+`dist/exptrack` includes the frontend and listens on port 8080.
+
 ## Develop
 
 ```sh
