@@ -52,14 +52,30 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Verify embedded frontend in the Go binary
+      - name: Verify embedded frontend and PostgreSQL auth
         run: |
           docker build --target go-preview -t exptrack-go-preview .
-          trap 'docker rm -f exptrack-go-preview' EXIT
-          docker run --detach --name exptrack-go-preview --read-only \
+          docker build --target go-build -t exptrack-go-test .
+          cleanup() {
+            docker rm -f exptrack-go-preview exptrack-go-db >/dev/null 2>&1 || true
+            docker network rm exptrack-go-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create exptrack-go-ci
+          docker run --detach --name exptrack-go-db --network exptrack-go-ci \
+            -e POSTGRES_USER=exptrack -e POSTGRES_PASSWORD=test-password postgres:16-alpine
+          timeout 30s bash -c 'until docker exec exptrack-go-db pg_isready -q -h 127.0.0.1 -U exptrack; do sleep 1; done'
+          printf '%s\n' backend/src/main/resources/db/migration/V*.sql | sort -V |
+            while IFS= read -r migration; do
+              docker exec -i exptrack-go-db psql -qX -v ON_ERROR_STOP=1 -U exptrack < "$migration"
+            done
+          db_url='postgresql://exptrack:test-password@exptrack-go-db:5432/exptrack?sslmode=disable'
+          docker run --detach --name exptrack-go-preview --network exptrack-go-ci --read-only \
+            -e EXPTRACK_GO_DATABASE_URL="$db_url" -e EXPTRACK_SESSION_COOKIE_SECURE=false \
             -p 127.0.0.1:18080:8080 exptrack-go-preview
           base_url=http://127.0.0.1:18080
-          curl -fsS --retry 5 --retry-connrefused "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
+          test "$(curl -fsS --retry 5 --retry-connrefused "$base_url/actuator/health")" = '{"status":"UP"}'
+          curl -fsS "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
           asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
           test -n "$asset"
           content_type=$(curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js" -w '%{content_type}')
@@ -68,7 +84,10 @@ jobs:
             *) echo "Expected JavaScript for $asset, got $content_type" >&2; exit 1 ;;
           esac
           test -s "$RUNNER_TEMP/exptrack-app.js"
-          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/auth/session")" = 404
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url/api/auth/session")" = 401
+          docker run --rm --network exptrack-go-ci -e CGO_ENABLED=0 \
+            -e EXPTRACK_TEST_URL=http://exptrack-go-preview:8080 -e EXPTRACK_TEST_DATABASE_URL="$db_url" \
+            exptrack-go-test go test -count=1 ./...
 
   container:
     runs-on: ubuntu-latest

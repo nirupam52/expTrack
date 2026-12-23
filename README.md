@@ -20,22 +20,27 @@ docker compose down --volumes
 
 ## Preview the Go build
 
-This build serves the frontend files only. Use the standard Compose stack for the working app.
+Use a test PostgreSQL database with the existing Flyway migrations already applied. Go does not run migrations.
+
+Set `EXPTRACK_GO_DATABASE_URL` to a PostgreSQL URL (`postgresql://…`) reachable from the preview container. Use `sslmode=verify-full` for a remote database.
+
+For local HTTP only, disable the secure cookie flag when you start the preview:
 
 ```sh
 docker build --target go-preview -t exptrack-go-preview .
-docker run --rm -p 127.0.0.1:18080:8080 exptrack-go-preview
+docker run --rm -p 127.0.0.1:18080:8080 \
+  -e EXPTRACK_GO_DATABASE_URL -e EXPTRACK_SESSION_COOKIE_SECURE=false exptrack-go-preview
 ```
 
-Open http://localhost:18080. Expect “Unable to load your ledger” because this preview has no API.
+Open http://localhost:18080. Registration and sign-in use PostgreSQL. After sign-in, the ledger remains unavailable. Use the standard Compose stack for the working app.
 
 To export the Linux binary instead, use:
 
 ```sh
-docker build --target go-preview --output type=local,dest=./dist .
+docker build --target go-binary --output type=local,dest=./dist .
 ```
 
-`dist/exptrack` includes the frontend and listens on port 8080.
+`dist/exptrack` includes the frontend and listens on port 8080. It uses the same environment variables.
 
 ## Develop
 

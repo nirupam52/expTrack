@@ -15,8 +15,11 @@ COPY backend/go/ ./
 COPY --from=frontend-build /app/build ./web
 RUN CGO_ENABLED=0 go build -trimpath -o /exptrack .
 
-FROM scratch AS go-preview
+FROM scratch AS go-binary
 COPY --from=go-build /exptrack /exptrack
+
+FROM go-binary AS go-preview
+COPY --from=go-build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 EXPOSE 8080
 USER 10001:10001
 ENTRYPOINT ["/exptrack"]
