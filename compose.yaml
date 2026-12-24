@@ -33,6 +33,7 @@ services:
       PGSSLMODE: disable
       GOMAXPROCS: "${GOMAXPROCS:-}"
       EXPTRACK_SESSION_COOKIE_SECURE: "${EXPTRACK_SESSION_COOKIE_SECURE:-true}"
+      EXPTRACK_TRUSTED_PROXY_CIDRS: "${EXPTRACK_TRUSTED_PROXY_CIDRS:-}"
     healthcheck:
       test: ["CMD", "/exptrack", "healthcheck"]
       interval: 5s

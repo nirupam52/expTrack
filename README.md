@@ -18,11 +18,21 @@ To reset to an empty database, stop the stack and remove its volumes:
 docker compose down --volumes
 ```
 
+## Upgrade from Spring Boot
+
+Back up the old `postgres-data` volume before you start Go. Go uses a separate `go-postgres-data` volume. It starts with no accounts or expenses from Spring Boot. The Java comparison stack also uses a separate volume.
+
+To reopen the old ledger, stop the Go stack with `docker compose stop`. Then run `docker compose up --build` from your previous Spring Boot release. Use the original Compose project name (`-p <project>`) and database settings so Compose reuses `postgres-data`. Keep both volumes. Do not use `docker compose down --volumes` during the switch.
+
 ## Run the Go binary directly
 
 Point `EXPTRACK_GO_DATABASE_URL` at a dedicated PostgreSQL database. Use `sslmode=verify-full` for a remote database. Go also accepts the standard PostgreSQL connection environment variables when `PGHOST` is set. The Go schema is independent of the old Java database; start with an empty database.
 
 Cookies are Secure by default. Set `EXPTRACK_SESSION_COOKIE_SECURE=false` only for local HTTP testing.
+
+For HTTPS access, use a reverse proxy. To apply sign-in and registration limits per client, set `EXPTRACK_TRUSTED_PROXY_CIDRS` to the proxy's source addresses as seen by Go. Use comma-separated CIDRs, for example `192.0.2.10/32,2001:db8::10/128`.
+
+The directly connected proxy must replace `X-Real-IP` with one verified client IP address. Do not let other clients connect from a trusted address. Without this setting, Go ignores forwarded addresses and uses the connection IP.
 
 To export the Linux binary:
 

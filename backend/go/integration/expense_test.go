@@ -176,6 +176,24 @@ func TestBrowserExpenses(t *testing.T) {
 		owner.history(t, url.Values{"query": {"Invalid"}}).check(t, nil, false)
 	})
 
+	t.Run("NUL in expense text is rejected", func(t *testing.T) {
+		draft := ledgerDraft{Title: "Coffee\u0000", Amount: "1.00", CategoryID: 1, Date: oldDate, Currency: "USD"}
+		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, draft.request(t, owner.csrf)).
+			checkDetail(t, "Title contains a NUL character")
+
+		draft.Title = "Coffee"
+		item := owner.create(t, draft)
+		path := expensesPath + "/" + strconv.Itoa(item.ID)
+		t.Cleanup(func() {
+			owner.send(t, http.MethodDelete, path, http.StatusNoContent, request{csrf: owner.csrf})
+		})
+		draft.Note = "note\u0000"
+		owner.send(t, http.MethodPut, path, http.StatusBadRequest, draft.request(t, owner.csrf)).
+			checkDetail(t, "Note contains a NUL character")
+		owner.history(t, url.Values{"query": {"Coffee"}, "currency": {"USD"}, "categoryId": {"1"}}).
+			check(t, []int{item.ID}, false)
+	})
+
 	t.Run("IRR scale and leap day survive replayed edits", func(t *testing.T) {
 		const date = "2024-02-29"
 		draft := ledgerDraft{Title: strings.Repeat("𐐀", 60), Amount: "12.34", CategoryID: 1, Date: date, Currency: "IRR"}

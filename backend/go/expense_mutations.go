@@ -29,6 +29,8 @@ func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMuta
 	switch {
 	case title == "":
 		detail = "Title is required"
+	case strings.ContainsRune(title, 0):
+		detail = "Title contains a NUL character"
 	case utf16Length(input.Title) > 120:
 		detail = "Title is too long"
 	case strings.TrimSpace(input.Amount) == "":
@@ -37,6 +39,8 @@ func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMuta
 		detail = "Amount is too long"
 	case input.CategoryID == nil || !validCategory(*input.CategoryID):
 		detail = "Category is invalid"
+	case input.Note != nil && strings.ContainsRune(*input.Note, 0):
+		detail = "Note contains a NUL character"
 	case input.Note != nil && utf16Length(*input.Note) > 500:
 		detail = "Note is too long"
 	case input.Currency != nil && utf16Length(*input.Currency) > 3:

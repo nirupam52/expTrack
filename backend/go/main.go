@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
 	"strconv"
@@ -43,6 +44,11 @@ func main() {
 		}
 	}
 
+	trustedProxies, err := parseTrustedProxies(os.Getenv("EXPTRACK_TRUSTED_PROXY_CIDRS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	db, err := openAccounts(ctx, dsn)
 	if err == nil {
@@ -58,7 +64,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           routes(db, secure),
+		Handler:           routes(db, secure, trustedProxies),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -70,13 +76,13 @@ func main() {
 	log.Fatal(err)
 }
 
-func routes(db *accounts, secure bool) http.Handler {
+func routes(db *accounts, secure bool, trustedProxies []netip.Prefix) http.Handler {
 	// The embed directive requires the web directory at build time.
 	site, _ := fs.Sub(assets, "web")
 	mux := http.NewServeMux()
 	sessions := newSessions(secure)
 	auth := authAPI{
-		accounts: db, sessions: sessions, limiter: newAuthLimiter(),
+		accounts: db, sessions: sessions, limiter: newAuthLimiter(trustedProxies),
 		passwordWork: make(chan struct{}, min(runtime.GOMAXPROCS(0), 4)),
 	}
 	auth.routes(mux)
@@ -91,7 +97,7 @@ func routes(db *accounts, secure bool) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.Handle("GET /", http.FileServerFS(site))
+	mux.Handle("GET /", http.FileServerFS(staticFiles{site}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := w.Header()
 		switch {

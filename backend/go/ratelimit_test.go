@@ -10,7 +10,7 @@ import (
 
 func TestAuthRoutesRateLimitBeforeCSRF(t *testing.T) {
 	mux := http.NewServeMux()
-	api := authAPI{sessions: newSessions(false), limiter: newAuthLimiter()}
+	api := authAPI{sessions: newSessions(false), limiter: newAuthLimiter(nil)}
 	api.routes(mux)
 	server := httptest.NewServer(mux)
 	defer server.Close()
@@ -46,7 +46,7 @@ func TestAuthRoutesRateLimitBeforeCSRF(t *testing.T) {
 
 func TestAuthLimiterUsesIPAndRouteForFixedWindow(t *testing.T) {
 	clock := time.Unix(0, 0)
-	limiter := newAuthLimiter()
+	limiter := newAuthLimiter(nil)
 	limiter.now = func() time.Time { return clock }
 	request := authRateRequest("/api/auth/login", "[::ffff:192.0.2.1]:80")
 	for i := range 10 {
@@ -73,8 +73,63 @@ func TestAuthLimiterUsesIPAndRouteForFixedWindow(t *testing.T) {
 	}
 }
 
+func TestAuthLimiterTrustedProxy(t *testing.T) {
+	proxies, err := parseTrustedProxies("192.0.2.10/32, 2001:db8::10/128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, peer string
+		header     []string
+		wantIP     string
+	}{
+		{"trusted IPv4 peer", "[::ffff:192.0.2.10]:80", []string{"198.51.100.2"}, "198.51.100.2"},
+		{"trusted IPv6 peer", "[2001:db8::10]:80", []string{"2001:db8::2"}, "2001:db8::2"},
+		{"untrusted peer", "192.0.2.11:80", []string{"198.51.100.2"}, "192.0.2.11"},
+		{"absent header", "192.0.2.10:80", nil, "192.0.2.10"},
+		{"multiple values", "192.0.2.10:80", []string{"198.51.100.2", "198.51.100.3"}, "192.0.2.10"},
+		{"comma list", "192.0.2.10:80", []string{"198.51.100.2, 198.51.100.3"}, "192.0.2.10"},
+		{"address and port", "192.0.2.10:80", []string{"198.51.100.2:80"}, "192.0.2.10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limiter := newAuthLimiter(proxies)
+			request := authRateRequest("/api/auth/login", tc.wantIP)
+			for range authMaxAttempts {
+				if !limiter.accepts(request) {
+					t.Fatal("blocked a request within the limit")
+				}
+			}
+			request.RemoteAddr = tc.peer
+			request.Header["X-Real-Ip"] = tc.header
+			if limiter.accepts(request) {
+				t.Fatalf("request did not share the full bucket for %s", tc.wantIP)
+			}
+		})
+	}
+	limiter := newAuthLimiter(proxies)
+	request := authRateRequest("/api/auth/login", "192.0.2.10:80")
+	request.Header.Set("X-Real-IP", "198.51.100.2")
+	for range authMaxAttempts {
+		if !limiter.accepts(request) {
+			t.Fatal("blocked a proxied request within the limit")
+		}
+	}
+	request.Header.Set("X-Real-IP", "198.51.100.3")
+	if !limiter.accepts(request) {
+		t.Fatal("blocked a distinct client behind the proxy")
+	}
+}
+
+func TestTrustedProxyConfigurationRejectsInvalidCIDRs(t *testing.T) {
+	for _, value := range []string{"192.0.2.10", "192.0.2.10/32,", "0.0.0.0/0", "::/0", "::ffff:192.0.2.10/128"} {
+		if _, err := parseTrustedProxies(value); err == nil {
+			t.Errorf("accepted invalid trusted proxy setting %q", value)
+		}
+	}
+}
+
 func TestAuthLimiterEvictsLeastRecentlyUsedClient(t *testing.T) {
-	limiter := newAuthLimiter()
+	limiter := newAuthLimiter(nil)
 	limiter.now = func() time.Time { return time.Unix(0, 0) }
 	oldest := authRateRequest("/api/auth/login", "192.0.2.1:80")
 	used := authRateRequest("/api/auth/login", "192.0.2.2:80")

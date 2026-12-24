@@ -97,6 +97,7 @@ jobs:
             curl -fsS "$CONTRACT_BASE_URL/" -o "$RUNNER_TEMP/exptrack-index.html"
             asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
             test -n "$asset"
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$CONTRACT_BASE_URL${asset%/*}/")" = 404
             curl -fsS "$CONTRACT_BASE_URL$asset" -D "$RUNNER_TEMP/exptrack-headers" -o "$RUNNER_TEMP/exptrack-app.js"
             test -s "$RUNNER_TEMP/exptrack-app.js"
             grep -qiE '^Content-Type: (text|application)/javascript' "$RUNNER_TEMP/exptrack-headers"
