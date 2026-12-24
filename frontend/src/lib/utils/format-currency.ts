@@ -1,28 +1,32 @@
 import type { Expense } from '$lib/api/types';
 
-export function formatCurrency({ amountMinor, currency }: Pick<Expense, 'amountMinor' | 'currency'>) {
-	const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency });
-	const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
-	const amount = BigInt(amountMinor);
-	if (fractionDigits === 0) return formatter.format(amount);
-	const scale = 10n ** BigInt(fractionDigits);
-	const whole = amount / scale;
-	const fraction = amount % scale;
-	const integerFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-	const fractionFormatter = new Intl.NumberFormat(undefined, { minimumIntegerDigits: fractionDigits, useGrouping: false });
+type CurrencyAmount = Pick<Expense, 'amountMinor' | 'currency' | 'fractionDigits'>;
 
-	return formatter.formatToParts(0).map((part) => {
-		if (part.type === 'integer') return integerFormatter.format(whole);
-		if (part.type === 'fraction') return fractionFormatter.format(fraction);
-		return part.value;
-	}).join('');
+function currencyFormatter(currency: string, fractionDigits?: number) {
+	return new Intl.NumberFormat(undefined, {
+		style: 'currency',
+		currency,
+		minimumFractionDigits: fractionDigits,
+		maximumFractionDigits: fractionDigits
+	});
 }
 
-export function amountForInput({ amountMinor, currency }: Pick<Expense, 'amountMinor' | 'currency'>) {
-	const formatter = new Intl.NumberFormat(undefined, { style: 'currency', currency });
-	const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
-	if (fractionDigits === 0) return amountMinor;
+export function formatCurrency({ amountMinor, currency, fractionDigits }: CurrencyAmount) {
+	const formatter = currencyFormatter(currency, fractionDigits);
+	const digits = fractionDigits ?? formatter.resolvedOptions().maximumFractionDigits ?? 2;
 	const amount = BigInt(amountMinor);
-	const scale = 10n ** BigInt(fractionDigits);
-	return `${amount / scale}.${(amount % scale).toString().padStart(fractionDigits, '0')}`;
+	if (digits === 0) return formatter.format(amount);
+
+	const scale = 10n ** BigInt(digits);
+	const fraction = new Intl.NumberFormat(undefined, { minimumIntegerDigits: digits, useGrouping: false }).format(amount % scale);
+
+	return formatter.formatToParts(amount / scale).map((part) => part.type === 'fraction' ? fraction : part.value).join('');
+}
+
+export function amountForInput({ amountMinor, currency, fractionDigits }: CurrencyAmount) {
+	const digits = fractionDigits ?? currencyFormatter(currency).resolvedOptions().maximumFractionDigits ?? 2;
+	if (digits === 0) return amountMinor;
+	const amount = BigInt(amountMinor);
+	const scale = 10n ** BigInt(digits);
+	return `${amount / scale}.${(amount % scale).toString().padStart(digits, '0')}`;
 }

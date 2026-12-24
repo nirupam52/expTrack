@@ -114,6 +114,39 @@ func TestAnonymousSessionLimitPreservesSignedInSessions(t *testing.T) {
 	}
 }
 
+func TestBrowserSessionRevokesOnlyTargetAccount(t *testing.T) {
+	store := newSessions(false)
+	signIn := func(userID int64) *http.Request {
+		t.Helper()
+		csrf := httptest.NewRecorder()
+		token := store.csrf(csrf, httptest.NewRequest(http.MethodGet, "/api/auth/csrf", nil))
+		login := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+		login.AddCookie(browserSessionCookie(t, csrf))
+		login.Header.Set("X-CSRF-TOKEN", token)
+
+		rotated := httptest.NewRecorder()
+		if !store.signIn(rotated, login, userID) {
+			t.Fatal("sign in failed")
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
+		req.AddCookie(browserSessionCookie(t, rotated))
+		req.Header.Set("X-CSRF-TOKEN", store.csrf(httptest.NewRecorder(), req))
+		return req
+	}
+
+	first, second, unrelated := signIn(42), signIn(42), signIn(43)
+	store.revokeAccount(42)
+
+	for _, req := range []*http.Request{first, second} {
+		if store.userID(req) != 0 || store.acceptsCSRF(req) {
+			t.Error("revoked browser retained authentication or CSRF access")
+		}
+	}
+	if store.userID(unrelated) != 43 || !store.acceptsCSRF(unrelated) {
+		t.Error("revocation invalidated an unrelated account")
+	}
+}
+
 func browserSessionCookie(t *testing.T, response *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, cookie := range response.Result().Cookies() {

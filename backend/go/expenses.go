@@ -1,7 +1,7 @@
 package main
 
 import (
-	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -11,21 +11,20 @@ import (
 
 const expenseColumns = "id, title, amount_minor, category_id, expense_date, currency, note"
 
-type expenseAPI struct{ pool *pgxpool.Pool }
-
-type ledgerUser struct {
-	id       int64
-	currency string
+type expenseAPI struct {
+	pool     *pgxpool.Pool
+	sessions *sessions
 }
 
 type expense struct {
-	ID          int32   `json:"id"`
-	Title       string  `json:"title"`
-	AmountMinor int64   `json:"amountMinor,string"`
-	CategoryID  int32   `json:"categoryId"`
-	Date        string  `json:"date"`
-	Currency    string  `json:"currency"`
-	Note        *string `json:"note"`
+	ID             int32   `json:"id"`
+	Title          string  `json:"title"`
+	AmountMinor    int64   `json:"amountMinor,string"`
+	CategoryID     int32   `json:"categoryId"`
+	Date           string  `json:"date"`
+	Currency       string  `json:"currency"`
+	FractionDigits int     `json:"fractionDigits"`
+	Note           *string `json:"note"`
 }
 
 func scanExpense(row pgx.CollectableRow) (expense, error) {
@@ -34,6 +33,11 @@ func scanExpense(row pgx.CollectableRow) (expense, error) {
 	if err := row.Scan(&item.ID, &item.Title, &item.AmountMinor, &item.CategoryID, &date, &item.Currency, &item.Note); err != nil {
 		return item, err
 	}
+	digits, ok := currencyFractionDigits(item.Currency)
+	if !ok {
+		return item, fmt.Errorf("unsupported recorded currency %q", item.Currency)
+	}
+	item.FractionDigits = digits
 	item.Date = date.Format(time.DateOnly)
 	return item, nil
 }
@@ -54,38 +58,13 @@ func validCategory(id int32) bool {
 	return id > 0 && int(id) <= len(categories)
 }
 
-func (api expenseAPI) routes(mux *http.ServeMux, sessions *sessions) {
-	mux.HandleFunc("GET /api/categories", api.withUser(sessions, false, func(w http.ResponseWriter, _ *http.Request, _ ledgerUser) {
+func (api expenseAPI) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/categories", api.sessions.requireUser(func(w http.ResponseWriter, _ *http.Request, _ int64) {
 		writeJSON(w, http.StatusOK, categories[:])
 	}))
-	mux.HandleFunc("GET /api/expenses", api.withUser(sessions, false, api.history))
-	mux.HandleFunc("GET /api/expenses/dashboard", api.withUser(sessions, false, api.dashboard))
-	mux.HandleFunc("POST /api/expenses", api.withUser(sessions, true, api.create))
-	mux.HandleFunc("PUT /api/expenses/{expenseId}", api.withUser(sessions, true, api.update))
-	mux.HandleFunc("DELETE /api/expenses/{expenseId}", api.withUser(sessions, true, api.delete))
-}
-
-func (api expenseAPI) withUser(sessions *sessions, csrf bool, next func(http.ResponseWriter, *http.Request, ledgerUser)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if csrf && !sessions.acceptsCSRF(r) {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		user := ledgerUser{id: sessions.userID(r)}
-		if user.id == 0 {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		err := api.pool.QueryRow(r.Context(), `SELECT default_currency FROM users WHERE id = $1`, user.id).Scan(&user.currency)
-		if errors.Is(err, pgx.ErrNoRows) {
-			sessions.signOut(w, r)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		if err != nil {
-			apiFailure(w, "load ledger user", err)
-			return
-		}
-		next(w, r, user)
-	}
+	mux.HandleFunc("GET /api/expenses", api.sessions.requireUser(api.history))
+	mux.HandleFunc("GET /api/expenses/dashboard", api.sessions.requireUser(api.dashboard))
+	mux.HandleFunc("POST /api/expenses", api.sessions.requireCSRF(api.sessions.requireUser(api.create)))
+	mux.HandleFunc("PUT /api/expenses/{expenseId}", api.sessions.requireCSRF(api.sessions.requireUser(api.update)))
+	mux.HandleFunc("DELETE /api/expenses/{expenseId}", api.sessions.requireCSRF(api.sessions.requireUser(api.delete)))
 }

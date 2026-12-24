@@ -3,11 +3,12 @@ package main
 import (
 	"errors"
 	"math"
+	"strings"
 )
 
 var (
-	errInvalidCurrency = errors.New("Currency is invalid")
-	errInvalidAmount   = errors.New("Amount is invalid")
+	errInvalidCurrency = errors.New("invalid currency")
+	errInvalidAmount   = errors.New("invalid amount")
 )
 
 func validCurrency(code string) bool {
@@ -15,45 +16,32 @@ func validCurrency(code string) bool {
 	return ok
 }
 
-// currencyFractionDigits mirrors java.util.Currency in Temurin 21. A code
-// can be valid without defining a minor unit (indicated by -1).
+// currencyFractionDigits uses ISO 4217 List One (SIX, 2026-09-17), excluding
+// codes with no defined minor unit. When updating the list, retain recorded
+// currencies and their scales so stored amounts keep their meaning.
 func currencyFractionDigits(code string) (int, bool) {
 	switch code {
-	case "ADP", "BEF", "BIF", "BYB", "BYR", "CLP", "DJF", "ESP", "GNF",
-		"GRD", "ISK", "ITL", "JPY", "KMF", "KRW", "LUF", "MGF", "PYG", "PTE", "ROL", "RWF",
-		"TPE", "TRL", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF",
+		"UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
 		return 0, true
 	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
 		return 3, true
-	case "CLF":
+	case "CLF", "UYW":
 		return 4, true
-	case "XAG", "XAU", "XBA", "XBB", "XBC", "XBD", "XDR", "XFO", "XFU", "XPD", "XPT", "XSU", "XTS", "XUA", "XXX":
-		return -1, true
-	case "AED", "AFA", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "ATS", "AUD", "AWG", "AYM", "AZM", "AZN",
-		"BAM", "BBD", "BDT", "BGL", "BGN", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
-		"CAD", "CDF", "CHE", "CHF", "CHW", "CNY", "COP", "COU", "CRC", "CSD", "CUC", "CUP", "CVE", "CYP", "CZK",
-		"DEM", "DKK", "DOP", "DZD",
-		"EEK", "EGP", "ERN", "ETB", "EUR",
-		"FIM", "FJD", "FKP", "FRF",
-		"GBP", "GEL", "GHC", "GHS", "GIP", "GMD", "GTQ", "GWP", "GYD",
-		"HKD", "HNL", "HRK", "HTG", "HUF",
-		"IDR", "IEP", "ILS", "INR", "IRR",
-		"JMD",
-		"KES", "KGS", "KHR", "KPW", "KYD", "KZT",
-		"LAK", "LBP", "LKR", "LRD", "LSL", "LTL", "LVL",
-		"MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRO", "MRU", "MTL", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZM", "MZN",
-		"NAD", "NGN", "NIO", "NLG", "NOK", "NPR", "NZD",
-		"PAB", "PEN", "PGK", "PHP", "PKR", "PLN",
-		"QAR",
-		"RON", "RSD", "RUB", "RUR",
-		"SAR", "SBD", "SCR", "SDD", "SDG", "SEK", "SGD", "SHP", "SIT", "SKK", "SLE", "SLL", "SOS", "SRD", "SRG", "SSP", "STD", "STN", "SVC", "SYP", "SZL",
-		"THB", "TJS", "TMM", "TMT", "TOP", "TRY", "TTD", "TWD", "TZS",
-		"UAH", "USD", "USN", "USS", "UYU", "UZS",
-		"VEB", "VED", "VEF", "VES",
-		"WST",
-		"XAD", "XCD", "XCG",
-		"YER", "YUM",
-		"ZAR", "ZMK", "ZMW", "ZWD", "ZWG", "ZWL", "ZWN", "ZWR":
+	case "AED", "AFN", "ALL", "AMD", "AOA", "ARS", "AUD", "AWG", "AZN",
+		"BAM", "BBD", "BDT", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
+		"CAD", "CDF", "CHE", "CHF", "CHW", "CNY", "COP", "COU", "CRC", "CUP", "CVE", "CZK",
+		"DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP",
+		"GBP", "GEL", "GHS", "GIP", "GMD", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF",
+		"IDR", "ILS", "INR", "IRR", "JMD", "KES", "KGS", "KHR", "KPW", "KYD", "KZT",
+		"LAK", "LBP", "LKR", "LRD", "LSL",
+		"MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN",
+		"NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN",
+		"QAR", "RON", "RSD", "RUB",
+		"SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP", "STN", "SVC", "SYP", "SZL",
+		"THB", "TJS", "TMT", "TOP", "TRY", "TTD", "TWD", "TZS",
+		"UAH", "USD", "USN", "UYU", "UZS", "VED", "VES", "WST", "XAD", "XCD", "XCG",
+		"YER", "ZAR", "ZMW", "ZWG":
 		return 2, true
 	default:
 		return 0, false
@@ -65,11 +53,8 @@ func parseAmountMinor(amount, currency string) (int64, error) {
 	if !ok {
 		return 0, errInvalidCurrency
 	}
-	if digits < 0 {
-		return 0, errInvalidAmount
-	}
 
-	amount = javaTrim(amount)
+	amount = strings.TrimSpace(amount)
 	var minor int64
 	fraction := 0
 	afterPoint := false

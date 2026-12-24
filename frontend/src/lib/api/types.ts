@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 const currencySchema = z.string().regex(/^[A-Z]{3}$/);
+// Optional for the Java baseline, which sends minor units without a scale.
+const fractionDigitsSchema = z.number().int().min(0).max(4).optional();
 
 export const categorySchema = z.object({
 	id: z.number().int().positive(),
@@ -21,6 +23,7 @@ export const expenseSchema = z.object({
 	categoryId: z.number().int().positive(),
 	date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 	currency: currencySchema,
+	fractionDigits: fractionDigitsSchema,
 	note: z.string().nullable()
 });
 export const expensePageSchema = z.object({
@@ -33,6 +36,7 @@ export const dashboardCategorySchema = z.object({
 });
 export const dashboardCurrencySchema = z.object({
 	currency: currencySchema,
+	fractionDigits: fractionDigitsSchema,
 	totalMinor: z.string().regex(/^\d+$/),
 	categories: z.array(dashboardCategorySchema)
 });

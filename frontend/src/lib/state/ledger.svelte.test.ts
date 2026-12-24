@@ -11,6 +11,7 @@ const sampleExpense: Expense = {
 	categoryId: 3,
 	date: '2024-01-05',
 	currency: 'USD',
+	fractionDigits: 2,
 	note: null
 };
 
@@ -21,7 +22,7 @@ const sampleCategories: Category[] = [
 
 const sampleDashboard: Dashboard = {
 	month: '2024-01',
-	currencies: [{ currency: 'USD', totalMinor: '450', categories: [{ categoryId: 3, amountMinor: '450' }] }],
+	currencies: [{ currency: 'USD', fractionDigits: 2, totalMinor: '450', categories: [{ categoryId: 3, amountMinor: '450' }] }],
 	recentExpenses: [sampleExpense]
 };
 

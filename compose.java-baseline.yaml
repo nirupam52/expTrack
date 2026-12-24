@@ -1,0 +1,20 @@
+services:
+  postgres:
+    volumes:
+      - java-postgres-data:/var/lib/postgresql/data
+
+  app:
+    build:
+      target: java-baseline
+    tmpfs:
+      - /tmp:mode=1777,exec,nosuid,nodev,size=64m
+    environment:
+      EXPTRACK_DATABASE_URL: jdbc:postgresql://postgres:5432/${EXPTRACK_DATABASE_NAME:-exptrack}
+      EXPTRACK_DATABASE_USERNAME: ${EXPTRACK_DATABASE_USERNAME:-exptrack}
+      EXPTRACK_DATABASE_PASSWORD: ${EXPTRACK_DATABASE_PASSWORD:-exptrack}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health"]
+      start_period: 30s
+
+volumes:
+  java-postgres-data:

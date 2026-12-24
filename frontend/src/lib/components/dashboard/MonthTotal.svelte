@@ -1,15 +1,13 @@
 <script lang="ts">
+	import type { Dashboard } from '$lib/api/types';
 	import { formatCurrency } from '$lib/utils/format-currency';
 
-	let { total, currencyLabel, categoryCount }: {
-		total: string;
-		currencyLabel: string;
-		categoryCount: number;
-	} = $props();
+	let { currency }: { currency: Dashboard['currencies'][number] } = $props();
+	let categoryCount = $derived(currency.categories.length);
 </script>
 
-<section class="month-total" aria-label={`Total spending in ${currencyLabel}`}>
-	<p>Spent this month</p><strong>{formatCurrency({ amountMinor: total, currency: currencyLabel })}</strong><span>Across {categoryCount} {categoryCount === 1 ? 'category' : 'categories'}</span>
+<section class="month-total" aria-label={`Total spending in ${currency.currency}`}>
+	<p>Spent this month</p><strong>{formatCurrency({ amountMinor: currency.totalMinor, currency: currency.currency, fractionDigits: currency.fractionDigits })}</strong><span>Across {categoryCount} {categoryCount === 1 ? 'category' : 'categories'}</span>
 </section>
 
 <style>

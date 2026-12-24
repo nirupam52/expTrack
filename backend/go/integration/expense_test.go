@@ -29,9 +29,7 @@ func TestBrowserExpenses(t *testing.T) {
 	if baseURL == "" {
 		t.Skip("set EXPTRACK_TEST_URL to run against a Go preview")
 	}
-	// Run against a fresh server or from a new client IP: TestBrowserAuth consumes
-	// the registration and login rate-limit buckets for its client IP.
-	api := authClient{baseURL: baseURL, attempts: make(map[string]int)}
+	api := authClient{baseURL: baseURL}
 	suffix := strings.ToLower(rand.Text()) + "@example.com"
 	ownerEmail, otherEmail := "ledger-owner-"+suffix, "ledger-other-"+suffix
 	db := expenseTestDB(t, ownerEmail, otherEmail)
@@ -75,7 +73,7 @@ func TestBrowserExpenses(t *testing.T) {
 		}
 		owner.history(t, nil).check(t, nil, false)
 		jpy := owner.create(t, jpyDraft)
-		jpy.check(t, "Arctic Coffee beans", "123", 6, oldDate, "JPY", "null")
+		jpy.check(t, "Arctic Coffee beans", "123", 6, oldDate, "JPY", 0, "null")
 
 		// A signed-in browser should use the account's current default, not the
 		// default at login. Edits must still use the original expense currency.
@@ -86,10 +84,11 @@ func TestBrowserExpenses(t *testing.T) {
 		}
 		bhdDraft := ledgerDraft{Title: "Books", Amount: "1.234", CategoryID: 2, Date: oldDate, Currency: "BHD", Note: "  Arctic, coffee by Marina  "}
 		bhd := owner.create(t, bhdDraft)
-		bhd.check(t, "Books", "1234", 2, oldDate, "BHD", `"Arctic, coffee by Marina"`)
+		bhd.check(t, "Books", "1234", 2, oldDate, "BHD", 3, `"Arctic, coffee by Marina"`)
 		usd := owner.create(t, ledgerDraft{Title: "Arctic ground coffee", Amount: "4.50", CategoryID: 6, Date: oldDate})
-		usd.check(t, "Arctic ground coffee", "450", 6, oldDate, "USD", "null")
+		usd.check(t, "Arctic ground coffee", "450", 6, oldDate, "USD", 2, "null")
 		olderDraft := bhdDraft
+		olderDraft.Title = "Notes on __exptrack_no_match__"
 		olderDraft.Date = month.AddDate(0, 0, -2).Format(time.DateOnly)
 		older := owner.create(t, olderDraft)
 		otherExpense := other.create(t, bhdDraft)
@@ -102,6 +101,10 @@ func TestBrowserExpenses(t *testing.T) {
 		other.history(t, nil).check(t, []int{otherExpense.ID}, false)
 		owner.history(t, url.Values{"query": {"ARCTIC, coffee!"}, "categoryId": {"2"}, "currency": {"BHD"}, "from": {oldDate}}).check(t, []int{bhd.ID}, false)
 		owner.history(t, url.Values{"query": {"Arctic coffee"}}).check(t, []int{bhd.ID, jpy.ID, older.ID}, false)
+		owner.history(t, url.Values{"query": {"\t\u2003\n"}}).check(t, []int{usd.ID, bhd.ID, jpy.ID, older.ID}, false)
+		owner.history(t, url.Values{"query": {` -! " _ `}}).check(t, nil, false)
+		owner.history(t, url.Values{"query": {` -"Arctic" coffee! `}}).check(t, []int{bhd.ID, jpy.ID, older.ID}, false)
+		owner.history(t, url.Values{"query": {strings.Repeat("𐐀", 250)}}).check(t, nil, false)
 		owner.history(t, url.Values{"currency": {"USD"}}).check(t, []int{usd.ID}, false)
 		owner.history(t, url.Values{"categoryId": {"6"}}).check(t, []int{usd.ID, jpy.ID}, false)
 
@@ -116,7 +119,7 @@ func TestBrowserExpenses(t *testing.T) {
 		if updated.ID != jpy.ID {
 			t.Errorf("update returned expense ID %d, want %d", updated.ID, jpy.ID)
 		}
-		updated.check(t, "Bus pass", "250", 14, oldDate, "JPY", "null")
+		updated.check(t, "Bus pass", "250", 14, oldDate, "JPY", 0, "null")
 		owner.history(t, url.Values{"query": {"Bus pass"}}).check(t, []int{jpy.ID}, false)
 		owner.history(t, url.Values{"query": {"beans"}}).check(t, nil, false)
 		if res := owner.send(t, http.MethodDelete, path, http.StatusNoContent, request{csrf: owner.csrf}); len(res.body) != 0 {
@@ -128,10 +131,17 @@ func TestBrowserExpenses(t *testing.T) {
 	})
 
 	t.Run("invalid input", func(t *testing.T) {
+		cursor := func(payload string) string {
+			return base64.RawURLEncoding.EncodeToString([]byte(payload))
+		}
 		for _, query := range []string{
-			"limit=0", "limit=51", "limit=one", "categoryId=99", "currency=ZZZ", "from=2026-02-29",
-			"from=2026-08-31&to=2026-08-01", "cursor=not-a-cursor", "cursor=" + strings.Repeat("a", 65),
-			"cursor=" + base64.RawURLEncoding.EncodeToString([]byte(oldDate+"|0")), "query=" + strings.Repeat("x", 501),
+			"limit=0", "limit=51", "limit=1.5", "categoryId=99", "categoryId=4294967297",
+			"currency=", "currency=ZZZ", "currency=usd", "currency=XAU", "from=2025-02-29", "from=2026-08-31&to=2026-08-01",
+			"cursor=", "cursor=ab%2B%2F", "cursor=" + strings.Repeat("a", 65),
+			"cursor=" + cursor("2025-02-29|1"), "cursor=" + cursor(oldDate+"|0"),
+			"cursor=" + cursor(oldDate+"|2147483648"), "cursor=" + cursor(oldDate+"|1|2"),
+			"cursor=%0A" + cursor(oldDate+"|1"), "cursor=" + cursor(oldDate+"|12") + "%3D%3D",
+			"query=" + url.QueryEscape(strings.Repeat("𐐀", 251)),
 		} {
 			owner.send(t, http.MethodGet, expensesPath+"?"+query, http.StatusBadRequest, request{})
 		}
@@ -142,17 +152,50 @@ func TestBrowserExpenses(t *testing.T) {
 		body.Amount, body.CategoryID = "1.00", 99
 		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf))
 		body.Title, body.CategoryID = "\u2003", 1
-		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf))
+		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf)).
+			checkDetail(t, "Title is required")
+		body.Title = "Invalid"
+		for _, code := range []string{"ZZZ", "XAU"} {
+			body.Currency = code
+			res := owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf))
+			if detail := expenseJSON[struct{ Detail string }](t, res).Detail; detail != "Currency is invalid" {
+				t.Errorf("invalid currency detail for %s = %q", code, detail)
+			}
+		}
+		body.Title, body.Currency = strings.Repeat("𐐀", 61), "USD"
+		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf)).
+			checkDetail(t, "Title is too long")
+		body.Title, body.Note = "Invalid", strings.Repeat("𐐀", 251)
+		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf)).
+			checkDetail(t, "Note is too long")
+		body.Note, body.Date = "", "2025-02-29"
+		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, body.request(t, owner.csrf)).
+			checkDetail(t, "Date is invalid")
 		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, request{contentType: "application/json", body: `{"title":`, csrf: owner.csrf})
 		owner.send(t, http.MethodDelete, expensesPath+"/not-an-id", http.StatusBadRequest, request{csrf: owner.csrf})
 		owner.history(t, url.Values{"query": {"Invalid"}}).check(t, nil, false)
 	})
 
-	t.Run("ISO year zero survives a PostgreSQL date round trip", func(t *testing.T) {
-		const date = "0000-01-01"
-		item := owner.create(t, ledgerDraft{Title: "Archive", Amount: "1", CategoryID: 1, Date: date})
-		item.check(t, "Archive", "100", 1, date, "USD", "null")
-		owner.send(t, http.MethodDelete, expensesPath+"/"+strconv.Itoa(item.ID), http.StatusNoContent, request{csrf: owner.csrf})
+	t.Run("IRR scale and leap day survive replayed edits", func(t *testing.T) {
+		const date = "2024-02-29"
+		draft := ledgerDraft{Title: strings.Repeat("𐐀", 60), Amount: "12.34", CategoryID: 1, Date: date, Currency: "IRR"}
+		item := owner.create(t, draft)
+		item.check(t, draft.Title, "1234", 1, date, "IRR", 2, "null")
+		path := expensesPath + "/" + strconv.Itoa(item.ID)
+		// The edit form reconstructs 12.34 from 1234 using the returned scale.
+		// Neither an omitted code nor a stale code in a replay can rescale it.
+		draft.Title = "Edited archive"
+		for _, code := range []string{"", "JPY", "JPY"} {
+			draft.Currency = code
+			updated := expenseJSON[ledgerExpense](t, owner.send(t, http.MethodPut, path, http.StatusOK, draft.request(t, owner.csrf)))
+			updated.check(t, draft.Title, "1234", 1, date, "IRR", 2, "null")
+		}
+		page := owner.history(t, url.Values{"from": {date}, "to": {date}, "currency": {"IRR"}})
+		page.check(t, []int{item.ID}, false)
+		if len(page.Items) == 1 {
+			page.Items[0].check(t, draft.Title, "1234", 1, date, "IRR", 2, "null")
+		}
+		owner.send(t, http.MethodDelete, path, http.StatusNoContent, request{csrf: owner.csrf})
 	})
 
 	t.Run("dashboard totals and ordering", func(t *testing.T) {
@@ -167,15 +210,18 @@ func TestBrowserExpenses(t *testing.T) {
 		bhdC := create(owner, "0.100", 1, secondDay, "BHD")
 		bhdD := create(owner, "9223372036854775.807", 6, secondDay, "BHD")
 		create(owner, "123", 14, firstDay, "JPY")
+		create(owner, "12.34", 3, firstDay, "IRR")
 		create(owner, "10.00", 1, oldDate, "USD")
 		future := create(owner, "20.00", 1, month.AddDate(0, 1, 0).Format(time.DateOnly), "USD")
 		create(other, "99.99", 1, secondDay, "USD")
 
 		got := expenseJSON[ledgerDashboard](t, owner.get(t, dashboardPath))
+		zero, two, three := 0, 2, 3
 		want := []ledgerCurrency{
-			{Currency: "BHD", TotalMinor: "18446744073709551814", Categories: []ledgerCategoryTotal{{6, "18446744073709551614"}, {1, "100"}, {2, "100"}}},
-			{Currency: "JPY", TotalMinor: "123", Categories: []ledgerCategoryTotal{{14, "123"}}},
-			{Currency: "USD", TotalMinor: "450", Categories: []ledgerCategoryTotal{{1, "450"}}},
+			{Currency: "BHD", FractionDigits: &three, TotalMinor: "18446744073709551814", Categories: []ledgerCategoryTotal{{6, "18446744073709551614"}, {1, "100"}, {2, "100"}}},
+			{Currency: "IRR", FractionDigits: &two, TotalMinor: "1234", Categories: []ledgerCategoryTotal{{3, "1234"}}},
+			{Currency: "JPY", FractionDigits: &zero, TotalMinor: "123", Categories: []ledgerCategoryTotal{{14, "123"}}},
+			{Currency: "USD", FractionDigits: &two, TotalMinor: "450", Categories: []ledgerCategoryTotal{{1, "450"}}},
 		}
 		if got.Month != empty.Month || !reflect.DeepEqual(got.Currencies, want) {
 			t.Errorf("dashboard totals for %q = %+v, want %q with %+v", got.Month, got.Currencies, empty.Month, want)
@@ -283,20 +329,26 @@ func (d ledgerDraft) request(t *testing.T, csrf string) request {
 }
 
 type ledgerExpense struct {
-	ID          int             `json:"id"`
-	Title       string          `json:"title"`
-	AmountMinor string          `json:"amountMinor"`
-	CategoryID  int             `json:"categoryId"`
-	Date        string          `json:"date"`
-	Currency    string          `json:"currency"`
-	Note        json.RawMessage `json:"note"`
+	ID             int             `json:"id"`
+	Title          string          `json:"title"`
+	AmountMinor    string          `json:"amountMinor"`
+	CategoryID     int             `json:"categoryId"`
+	Date           string          `json:"date"`
+	Currency       string          `json:"currency"`
+	FractionDigits *int            `json:"fractionDigits"`
+	Note           json.RawMessage `json:"note"`
 }
 
-func (e ledgerExpense) check(t *testing.T, title, minor string, category int, date, currency, noteJSON string) {
+func (e ledgerExpense) check(t *testing.T, title, minor string, category int, date, currency string, fractionDigits int, noteJSON string) {
 	t.Helper()
 	if e.ID <= 0 || e.Title != title || e.AmountMinor != minor || e.CategoryID != category || e.Date != date || e.Currency != currency || string(e.Note) != noteJSON {
 		t.Errorf("expense = (%d, %q, %q, %d, %q, %q, %s), want (positive ID, %q, %q, %d, %q, %q, %s)",
 			e.ID, e.Title, e.AmountMinor, e.CategoryID, e.Date, e.Currency, e.Note, title, minor, category, date, currency, noteJSON)
+	}
+	if e.FractionDigits == nil {
+		t.Errorf("expense %d omitted fractionDigits", e.ID)
+	} else if *e.FractionDigits != fractionDigits {
+		t.Errorf("expense %d fractionDigits = %d, want %d", e.ID, *e.FractionDigits, fractionDigits)
 	}
 }
 
@@ -334,9 +386,10 @@ type ledgerDashboard struct {
 }
 
 type ledgerCurrency struct {
-	Currency   string                `json:"currency"`
-	TotalMinor string                `json:"totalMinor"`
-	Categories []ledgerCategoryTotal `json:"categories"`
+	Currency       string                `json:"currency"`
+	FractionDigits *int                  `json:"fractionDigits"`
+	TotalMinor     string                `json:"totalMinor"`
+	Categories     []ledgerCategoryTotal `json:"categories"`
 }
 
 type ledgerCategoryTotal struct {

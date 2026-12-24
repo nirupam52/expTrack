@@ -47,75 +47,72 @@ jobs:
           cache: maven
       - run: mvn -B verify
 
-  go-preview:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-      - name: Verify embedded frontend and PostgreSQL API
-        shell: bash
-        run: |
-          docker build --target go-preview -t exptrack-go-preview .
-          docker build --target go-build -t exptrack-go-test .
-          cleanup() {
-            if (( $? != 0 )); then
-              docker logs exptrack-go-preview || true
-              docker logs exptrack-go-db || true
-            fi
-            docker rm -f exptrack-go-preview exptrack-go-db >/dev/null 2>&1 || true
-            docker network rm exptrack-go-ci >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          docker network create exptrack-go-ci
-          docker run --detach --name exptrack-go-db --network exptrack-go-ci \
-            -e POSTGRES_USER=exptrack -e POSTGRES_PASSWORD=test-password postgres:16-alpine
-          timeout 30s bash -c 'until docker exec exptrack-go-db pg_isready -q -h 127.0.0.1 -U exptrack; do sleep 1; done'
-          printf '%s\n' backend/src/main/resources/db/migration/V*.sql | sort -V |
-            while IFS= read -r migration; do
-              docker exec -i exptrack-go-db psql -qX -v ON_ERROR_STOP=1 -U exptrack < "$migration"
-            done
-          db_url='postgresql://exptrack:test-password@exptrack-go-db:5432/exptrack?sslmode=disable'
-          docker run --detach --name exptrack-go-preview --network exptrack-go-ci --read-only \
-            -e EXPTRACK_GO_DATABASE_URL="$db_url" -e EXPTRACK_SESSION_COOKIE_SECURE=false \
-            -p 127.0.0.1:18080:8080 exptrack-go-preview
-          base_url=http://127.0.0.1:18080
-          wait_for_preview() {
-            test "$(curl -fsS --max-time 3 --retry 5 --retry-all-errors "$base_url/actuator/health")" = '{"status":"UP"}'
-          }
-          wait_for_preview
-          curl -fsS "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
-          asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
-          test -n "$asset"
-          content_type=$(curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js" -w '%{content_type}')
-          case "${content_type%%;*}" in
-            text/javascript|application/javascript) ;;
-            *) echo "Expected JavaScript for $asset, got $content_type" >&2; exit 1 ;;
-          esac
-          test -s "$RUNNER_TEMP/exptrack-app.js"
-          go_tests() {
-            docker run --rm --network exptrack-go-ci -e CGO_ENABLED=0 \
-              -e EXPTRACK_TEST_URL=http://exptrack-go-preview:8080 -e EXPTRACK_TEST_DATABASE_URL="$db_url" \
-              exptrack-go-test go test -count=1 "$@"
-          }
-          go_tests -skip '^TestBrowserAuth$' ./...
-          # The auth suite deliberately exhausts the preview's rate limits.
-          docker restart exptrack-go-preview
-          wait_for_preview
-          go_tests -run '^TestBrowserAuth$' ./integration
-
-  container:
+  behavior:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [java, go]
+    env:
+      RUNTIME: ${{ matrix.runtime }}
+      EXPTRACK_HTTP_PORT: 18080
+      EXPTRACK_SESSION_COOKIE_SECURE: "false"
+      CONTRACT_BASE_URL: http://127.0.0.1:18080
+      # Exercise overlapping sign-ins with one password worker.
+      GOMAXPROCS: "1"
     steps:
       - uses: actions/checkout@v6
-      - name: Verify production Compose service
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: frontend
         run: |
-          trap 'docker compose logs || true' ERR
-          trap 'docker compose down --volumes --remove-orphans' EXIT
-          docker compose down --volumes --remove-orphans
-          docker compose up --build --wait --wait-timeout 120
-          container_id="$(docker compose ps -q app)"
-          docker compose exec -T app awk '/^Uid:/ { uid = $2 } /^Gid:/ { exit uid == 10001 && $2 == 10001 ? 0 : 1 }' /proc/1/status
-          test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$container_id")" = true
-          docker compose exec -T app awk '/^CapEff:/ { exit $2 == "0000000000000000" ? 0 : 1 }' /proc/1/status
-          docker compose exec -T app awk '/^NoNewPrivs:/ { exit $2 == 1 ? 0 : 1 }' /proc/1/status
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Check core behavior with a fresh PostgreSQL database
+        shell: bash
+        run: |
+          stack=(docker compose -p "contract-$RUNTIME" -f compose.yaml)
+          if [[ "$RUNTIME" == java ]]; then
+            stack+=(-f compose.java-baseline.yaml)
+          fi
+          cleanup() {
+            if (( $? != 0 )); then
+              "${stack[@]}" logs app postgres || true
+            fi
+            "${stack[@]}" down --volumes || true
+          }
+          trap cleanup EXIT
+          "${stack[@]}" up --build --wait --wait-timeout 120
+          if [[ "$RUNTIME" == go ]]; then
+            container_id=$("${stack[@]}" ps -q app)
+            docker inspect "$container_id" | jq -e '.[0] |
+              .Config.User == "10001:10001" and .HostConfig.ReadonlyRootfs and
+              (.HostConfig.CapDrop | index("ALL") != null) and
+              (.HostConfig.SecurityOpt | index("no-new-privileges:true") != null)' >/dev/null
+            curl -fsS "$CONTRACT_BASE_URL/" -o "$RUNNER_TEMP/exptrack-index.html"
+            asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
+            test -n "$asset"
+            curl -fsS "$CONTRACT_BASE_URL$asset" -D "$RUNNER_TEMP/exptrack-headers" -o "$RUNNER_TEMP/exptrack-app.js"
+            test -s "$RUNNER_TEMP/exptrack-app.js"
+            grep -qiE '^Content-Type: (text|application)/javascript' "$RUNNER_TEMP/exptrack-headers"
+            grep -qi '^Cache-Control: public, max-age=31536000, immutable' "$RUNNER_TEMP/exptrack-headers"
+            docker build --target go-build -t exptrack-go-test .
+            docker run --rm --network contract-go_default -e CGO_ENABLED=0 \
+              -e EXPTRACK_TEST_URL=http://app:8080 \
+              -e 'EXPTRACK_TEST_DATABASE_URL=postgresql://exptrack:exptrack@postgres:5432/exptrack?sslmode=disable' \
+              exptrack-go-test go test -count=1 ./...
+          fi
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/behavior-$RUNTIME.json" \
+            npm --prefix frontend run test:contract -- --reporter=line,json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: behavior-${{ matrix.runtime }}
+          path: |
+            ${{ runner.temp }}/behavior-${{ matrix.runtime }}.json
+            frontend/test-results

@@ -27,8 +27,13 @@ type browserSession struct {
 }
 
 type sessions struct {
+	// Serialize credential rechecks and session issuance with password updates
+	// and revocation, without holding mu across database or Argon2 work.
+	credentials [64]sync.Mutex
+
 	mu        sync.Mutex
 	byID      map[string]*browserSession
+	byUser    map[int64]map[*browserSession]struct{}
 	anonymous list.List
 	signedIn  list.List
 	secure    bool
@@ -36,7 +41,10 @@ type sessions struct {
 }
 
 func newSessions(secure bool) *sessions {
-	return &sessions{byID: make(map[string]*browserSession), secure: secure, now: time.Now}
+	return &sessions{
+		byID: make(map[string]*browserSession), byUser: make(map[int64]map[*browserSession]struct{}),
+		secure: secure, now: time.Now,
+	}
 }
 
 func (s *sessions) csrf(w http.ResponseWriter, r *http.Request) string {
@@ -109,6 +117,18 @@ func (s *sessions) signOut(w http.ResponseWriter, r *http.Request) {
 	s.setCookie(w, "", -1)
 }
 
+func (s *sessions) credentialLock(userID int64) *sync.Mutex {
+	return &s.credentials[uint64(userID)%uint64(len(s.credentials))]
+}
+
+func (s *sessions) revokeAccount(userID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for session := range s.byUser[userID] {
+		s.remove(session)
+	}
+}
+
 // Session index and expiry lists are always accessed under s.mu.
 func (s *sessions) withCSRF(r *http.Request, now time.Time) *browserSession {
 	session := s.active(sessionID(r), now)
@@ -142,6 +162,14 @@ func (s *sessions) create(userID int64, now time.Time) (string, string) {
 			}
 			session.node = s.expiryList(userID).PushBack(session)
 			s.byID[id] = session
+			if userID != 0 {
+				browserSessions := s.byUser[userID]
+				if browserSessions == nil {
+					browserSessions = make(map[*browserSession]struct{})
+					s.byUser[userID] = browserSessions
+				}
+				browserSessions[session] = struct{}{}
+			}
 			return id, session.token
 		}
 	}
@@ -161,6 +189,13 @@ func (s *sessions) touch(session *browserSession, now time.Time) {
 
 func (s *sessions) remove(session *browserSession) {
 	delete(s.byID, session.id)
+	if session.userID != 0 {
+		browserSessions := s.byUser[session.userID]
+		delete(browserSessions, session)
+		if len(browserSessions) == 0 {
+			delete(s.byUser, session.userID)
+		}
+	}
 	s.expiryList(session.userID).Remove(session.node)
 }
 

@@ -2,27 +2,30 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/crypto/bcrypt"
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
 )
 
-var (
-	errInvalidCredentials = errors.New("invalid credentials")
-	errAccountNotFound    = errors.New("account not found")
-)
+var errInvalidCredentials = errors.New("invalid credentials")
 
-// A cost-10 hash of a discarded random password gives unknown accounts the same
-// bcrypt work as accounts using the default cost. It never grants authentication.
-const dummyPasswordHash = "$2a$10$ohwdg5sjccUwpycPXMBVdOjj/gepIjroPILDQBq3xO1PMjfOYSm42"
+// Keep the practical address format in sync with Zod's default email validator
+// used by the browser's session schema. The checks for leading and repeated
+// dots are separate because Go's regexp engine does not support lookaround.
+var practicalEmail = regexp.MustCompile(`^[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$`)
+
+func canonicalEmail(email string) string {
+	if len(email) > 254 || strings.HasPrefix(email, ".") || strings.Contains(email, "..") ||
+		!practicalEmail.MatchString(email) {
+		return ""
+	}
+	return strings.ToLower(email)
+}
 
 type accounts struct {
 	pool *pgxpool.Pool
@@ -34,9 +37,9 @@ type credentials struct {
 }
 
 type accountSession struct {
-	Email           string  `json:"email"`
-	DefaultCurrency string  `json:"defaultCurrency"`
-	CreatedAt       *string `json:"createdAt"`
+	Email           string    `json:"email"`
+	DefaultCurrency string    `json:"defaultCurrency"`
+	CreatedAt       time.Time `json:"createdAt"`
 }
 
 func openAccounts(ctx context.Context, dsn string) (*accounts, error) {
@@ -49,10 +52,9 @@ func openAccounts(ctx context.Context, dsn string) (*accounts, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open account database: %w", err)
 	}
-	// Confirm Flyway has already created the required schema without scanning rows.
-	if _, err := pool.Exec(ctx, `SELECT id, email, password_hash, default_currency, created_at FROM users WHERE false`); err != nil {
+	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("check accounts schema: %w", err)
+		return nil, fmt.Errorf("connect to account database: %w", err)
 	}
 	return &accounts{pool: pool}, nil
 }
@@ -65,75 +67,72 @@ func (a *accounts) ping(ctx context.Context) error {
 	return a.pool.Ping(ctx)
 }
 
-func (a *accounts) register(ctx context.Context, email, password, currency string) error {
-	hash, err := bcrypt.GenerateFromPassword(bcryptPassword(password), bcrypt.DefaultCost)
-	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
-	}
-	email = cases.Lower(language.Und).String(javaTrim(email))
-	return pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		// Serialize Go registrations that match Java's case-insensitive lookup.
-		// The existing lower(email) index remains the backstop for other writers.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(upper($1), 0))`, email); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `
-			INSERT INTO users (email, password_hash, default_currency, created_at)
-			SELECT $1, $2, $3, $4
-			WHERE NOT EXISTS (SELECT 1 FROM users WHERE upper(email) = upper($1))
-			ON CONFLICT (lower(email)) DO NOTHING`,
-			email, string(hash), currency, time.Now().UTC().Format(time.RFC3339Nano))
-		return err
-	})
+func (a *accounts) register(ctx context.Context, email, hash, currency string) error {
+	_, err := a.pool.Exec(ctx, `
+		INSERT INTO users (email, password_hash, default_currency) VALUES ($1, $2, $3)
+		ON CONFLICT (lower(email)) DO NOTHING`, email, hash, currency)
+	return err
 }
 
-func (a *accounts) authenticate(ctx context.Context, email, password string) (int64, error) {
-	// Match Spring Data's IgnoreCase lookup, including database collation.
-	rows, err := a.pool.Query(ctx, `
-		SELECT id, password_hash FROM users WHERE upper(email) = upper($1) AND id <> 0 LIMIT 2`,
-		javaTrim(email))
-	if err != nil {
-		return 0, fmt.Errorf("look up credentials: %w", err)
+func (a *accounts) credentials(ctx context.Context, email string) (credentials, error) {
+	// An invalid address canonicalizes to an empty value, which cannot match.
+	var account credentials
+	err := a.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE lower(email) = $1`, canonicalEmail(email)).
+		Scan(&account.ID, &account.Hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return credentials{}, nil
 	}
-	account, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[credentials])
-	switch {
-	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, pgx.ErrTooManyRows):
-		account = credentials{Hash: dummyPasswordHash}
-	case err != nil:
-		return 0, fmt.Errorf("look up credentials: %w", err)
-	}
+	return account, err
+}
 
-	err = bcrypt.CompareHashAndPassword([]byte(account.Hash), bcryptPassword(password))
-	if account.ID == 0 || errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-		return 0, errInvalidCredentials
+func (a *accounts) currentCredentials(ctx context.Context, account credentials) error {
+	// Wait for a password update whose COMMIT result may have been lost before
+	// deciding whether the hash verified by login is still current.
+	var id int64
+	err := a.pool.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR UPDATE`, account.ID, account.Hash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errInvalidCredentials
 	}
-	if err != nil {
-		return 0, fmt.Errorf("verify stored password hash: %w", err)
-	}
-	return account.ID, nil
+	return err
 }
 
 func (a *accounts) session(ctx context.Context, userID int64) (accountSession, error) {
-	var session accountSession
-	err := a.pool.QueryRow(ctx, `SELECT email, default_currency, created_at FROM users WHERE id = $1`, userID).
-		Scan(&session.Email, &session.DefaultCurrency, &session.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return accountSession{}, errAccountNotFound
-	}
-	if err != nil {
-		return accountSession{}, fmt.Errorf("look up account session: %w", err)
-	}
-	return session, nil
+	return scanAccountSession(a.pool.QueryRow(ctx, `SELECT email, default_currency, created_at FROM users WHERE id = $1`, userID))
 }
 
-func bcryptPassword(password string) []byte {
-	// Spring prehashes passwords above bcrypt's 72-byte input limit with SHA-256,
-	// then passes the lowercase hex digest (not the raw digest) to bcrypt.
-	if len(password) <= 72 {
-		return []byte(password)
-	}
-	digest := sha256.Sum256([]byte(password))
-	var encoded [sha256.Size * 2]byte
-	hex.Encode(encoded[:], digest[:])
-	return encoded[:]
+func (a *accounts) updateDefaultCurrency(ctx context.Context, userID int64, currency string) (accountSession, error) {
+	return scanAccountSession(a.pool.QueryRow(ctx, `
+		UPDATE users SET default_currency = $2 WHERE id = $1 RETURNING email, default_currency, created_at`, userID, currency))
+}
+
+func scanAccountSession(row pgx.Row) (accountSession, error) {
+	var session accountSession
+	err := row.Scan(&session.Email, &session.DefaultCurrency, &session.CreatedAt)
+	session.CreatedAt = session.CreatedAt.UTC()
+	return session, err
+}
+
+func (a *accounts) passwordHash(ctx context.Context, userID int64) (string, error) {
+	var hash string
+	err := a.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&hash)
+	return hash, err
+}
+
+func (a *accounts) replacePassword(ctx context.Context, userID int64, current, replacement string) (bool, error) {
+	var updated bool
+	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
+		result, err := tx.Exec(ctx, `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`,
+			userID, current, replacement)
+		if err != nil {
+			return err
+		}
+		updated = result.RowsAffected() != 0
+		if !updated {
+			return errInvalidCredentials
+		}
+		return nil
+	})
+	// If COMMIT failed, the server might have committed anyway. The caller
+	// still revokes sessions, and a login rechecks against the locked row.
+	return updated, err
 }

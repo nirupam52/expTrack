@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,48 +24,56 @@ func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMuta
 	if !decodeJSON(w, r, &input) {
 		return nil, time.Time{}
 	}
-	title := javaTrim(input.Title)
-	dateText := javaTrim(input.Date)
-	if title == "" || javaBlank(input.Title) || utf16Length(input.Title) > 120 ||
-		javaBlank(input.Amount) || utf16Length(input.Amount) > 30 ||
-		input.CategoryID == nil || dateText == "" ||
-		(input.Note != nil && utf16Length(*input.Note) > 500) ||
-		(input.Currency != nil && utf16Length(*input.Currency) > 3) {
-		badRequest(w, "Invalid request content.")
+	title := strings.TrimSpace(input.Title)
+	var detail string
+	switch {
+	case title == "":
+		detail = "Title is required"
+	case utf16Length(input.Title) > 120:
+		detail = "Title is too long"
+	case strings.TrimSpace(input.Amount) == "":
+		detail = "Amount is required"
+	case utf16Length(input.Amount) > 30:
+		detail = "Amount is too long"
+	case input.CategoryID == nil || !validCategory(*input.CategoryID):
+		detail = "Category is invalid"
+	case input.Note != nil && utf16Length(*input.Note) > 500:
+		detail = "Note is too long"
+	case input.Currency != nil && utf16Length(*input.Currency) > 3:
+		detail = "Currency is invalid"
+	}
+	if detail != "" {
+		badRequest(w, detail)
 		return nil, time.Time{}
 	}
-	date, err := time.Parse(time.DateOnly, dateText)
+	date, err := time.Parse(time.DateOnly, strings.TrimSpace(input.Date))
 	if err != nil {
-		badRequest(w, "Failed to read request")
+		badRequest(w, "Date is invalid")
 		return nil, time.Time{}
 	}
 	input.Title = title
 	if input.Note != nil {
-		if javaBlank(*input.Note) {
+		note := strings.TrimSpace(*input.Note)
+		if note == "" {
 			input.Note = nil
 		} else {
-			*input.Note = javaTrim(*input.Note)
+			*input.Note = note
 		}
 	}
 	return &input, date
 }
 
-func (input *expenseMutationRequest) amountMinor(w http.ResponseWriter, currency string) (int64, bool) {
-	if !validCategory(*input.CategoryID) {
-		badRequest(w, "Category is invalid")
-		return 0, false
+func badExpenseAmount(w http.ResponseWriter, err error) {
+	if errors.Is(err, errInvalidCurrency) {
+		badRequest(w, "Currency is invalid")
+		return
 	}
-	amount, err := parseAmountMinor(input.Amount, currency)
-	if err != nil {
-		badRequest(w, err.Error())
-		return 0, false
-	}
-	return amount, true
+	badRequest(w, "Amount is invalid")
 }
 
 func expensePathID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 	value := r.PathValue("expenseId")
-	id, err := strconv.ParseInt(javaTrim(value), 10, 32)
+	id, err := strconv.ParseInt(value, 10, 32)
 	if err != nil {
 		badRequest(w, "Expense ID is invalid")
 		return 0, false
@@ -72,23 +81,30 @@ func expensePathID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 	return int32(id), true
 }
 
-func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, user ledgerUser) {
+func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, userID int64) {
 	input, date := decodeExpenseMutation(w, r)
 	if input == nil {
 		return
 	}
-	currency := user.currency
+	ctx := r.Context()
+	var currency string
 	if input.Currency != nil {
 		currency = *input.Currency
+	} else {
+		err := api.pool.QueryRow(ctx, `SELECT default_currency FROM users WHERE id = $1`, userID).Scan(&currency)
+		if !api.sessions.checkAccountLookup(w, r, err) {
+			return
+		}
 	}
-	amount, ok := input.amountMinor(w, currency)
-	if !ok {
+	amount, err := parseAmountMinor(input.Amount, currency)
+	if err != nil {
+		badExpenseAmount(w, err)
 		return
 	}
-	rows, err := api.pool.Query(r.Context(), `
+	rows, err := api.pool.Query(ctx, `
 		INSERT INTO expenses (user_id, title, amount_minor, category_id, expense_date, currency, note)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING `+expenseColumns, user.id, input.Title, amount, *input.CategoryID, date, currency, input.Note)
+		RETURNING `+expenseColumns, userID, input.Title, amount, *input.CategoryID, date, currency, input.Note)
 	if err != nil {
 		apiFailure(w, "create expense", err)
 		return
@@ -101,7 +117,7 @@ func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, user ledger
 	writeJSON(w, http.StatusCreated, created)
 }
 
-func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, user ledgerUser) {
+func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, userID int64) {
 	id, ok := expensePathID(w, r)
 	if !ok {
 		return
@@ -112,7 +128,7 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, user ledger
 	}
 	ctx := r.Context()
 	var currency string
-	err := api.pool.QueryRow(ctx, `SELECT currency FROM expenses WHERE id = $1 AND user_id = $2`, id, user.id).Scan(&currency)
+	err := api.pool.QueryRow(ctx, `SELECT currency FROM expenses WHERE id = $1 AND user_id = $2`, id, userID).Scan(&currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -121,14 +137,15 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, user ledger
 		apiFailure(w, "read expense currency", err)
 		return
 	}
-	amount, ok := input.amountMinor(w, currency)
-	if !ok {
+	amount, err := parseAmountMinor(input.Amount, currency)
+	if err != nil {
+		badExpenseAmount(w, err)
 		return
 	}
 	rows, err := api.pool.Query(ctx, `
 		UPDATE expenses SET title = $3, amount_minor = $4, category_id = $5, expense_date = $6, note = $7
 		WHERE id = $1 AND user_id = $2
-		RETURNING `+expenseColumns, id, user.id, input.Title, amount, *input.CategoryID, date, input.Note)
+		RETURNING `+expenseColumns, id, userID, input.Title, amount, *input.CategoryID, date, input.Note)
 	if err != nil {
 		apiFailure(w, "update expense", err)
 		return
@@ -145,12 +162,12 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, user ledger
 	writeJSON(w, http.StatusOK, updated)
 }
 
-func (api expenseAPI) delete(w http.ResponseWriter, r *http.Request, user ledgerUser) {
+func (api expenseAPI) delete(w http.ResponseWriter, r *http.Request, userID int64) {
 	id, ok := expensePathID(w, r)
 	if !ok {
 		return
 	}
-	result, err := api.pool.Exec(r.Context(), `DELETE FROM expenses WHERE id = $1 AND user_id = $2`, id, user.id)
+	result, err := api.pool.Exec(r.Context(), `DELETE FROM expenses WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		apiFailure(w, "delete expense", err)
 		return

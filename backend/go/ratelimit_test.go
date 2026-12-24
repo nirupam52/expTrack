@@ -8,6 +8,42 @@ import (
 	"time"
 )
 
+func TestAuthRoutesRateLimitBeforeCSRF(t *testing.T) {
+	mux := http.NewServeMux()
+	api := authAPI{sessions: newSessions(false), limiter: newAuthLimiter()}
+	api.routes(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	post := func(path string, forwarded bool, want int) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, server.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if forwarded {
+			req.Header.Set("Forwarded", "for=198.51.100.42")
+			req.Header.Set("X-Forwarded-For", "198.51.100.42")
+			req.Header.Set("X-Real-Ip", "198.51.100.42")
+		}
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("POST %s: status = %d, want %d", path, res.StatusCode, want)
+		}
+	}
+	for _, path := range []string{"/api/auth/login", "/api/auth/register"} {
+		for range 10 {
+			post(path, false, http.StatusForbidden)
+		}
+		post(path, false, http.StatusTooManyRequests)
+		post(path, true, http.StatusTooManyRequests)
+	}
+}
+
 func TestAuthLimiterUsesIPAndRouteForFixedWindow(t *testing.T) {
 	clock := time.Unix(0, 0)
 	limiter := newAuthLimiter()

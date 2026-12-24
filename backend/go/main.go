@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,9 +17,22 @@ import (
 var assets embed.FS
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
+		client := http.Client{Timeout: 2 * time.Second}
+		response, err := client.Get("http://127.0.0.1:8080/healthz")
+		if err != nil {
+			log.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNoContent {
+			log.Fatalf("health check: %s", response.Status)
+		}
+		return
+	}
+
 	dsn := os.Getenv("EXPTRACK_GO_DATABASE_URL")
-	if dsn == "" {
-		log.Fatal("EXPTRACK_GO_DATABASE_URL must point to the existing PostgreSQL database")
+	if dsn == "" && os.Getenv("PGHOST") == "" {
+		log.Fatal("set EXPTRACK_GO_DATABASE_URL or PostgreSQL connection environment variables including PGHOST")
 	}
 	secure := true
 	if value := os.Getenv("EXPTRACK_SESSION_COOKIE_SECURE"); value != "" {
@@ -29,11 +43,17 @@ func main() {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	db, err := openAccounts(ctx, dsn)
+	if err == nil {
+		err = prepareSchema(ctx, db.pool)
+	}
 	cancel()
 	if err != nil {
-		log.Fatal(err)
+		if db != nil {
+			db.close()
+		}
+		log.Fatalf("initialize PostgreSQL: %v", err)
 	}
 
 	server := &http.Server{
@@ -57,33 +77,33 @@ func routes(db *accounts, secure bool) http.Handler {
 	sessions := newSessions(secure)
 	auth := authAPI{
 		accounts: db, sessions: sessions, limiter: newAuthLimiter(),
-		passwordWork: make(chan struct{}, runtime.GOMAXPROCS(0)),
+		passwordWork: make(chan struct{}, min(runtime.GOMAXPROCS(0), 4)),
 	}
 	auth.routes(mux)
-	(expenseAPI{pool: db.pool}).routes(mux, sessions)
+	(expenseAPI{pool: db.pool, sessions: sessions}).routes(mux)
 	mux.HandleFunc("GET /api/", http.NotFound)
-	mux.HandleFunc("GET /actuator/health", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		status := http.StatusOK
-		state := "UP"
 		if err := db.ping(ctx); err != nil {
-			status = http.StatusServiceUnavailable
-			state = "DOWN"
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
-		writeJSON(w, status, struct {
-			Status string `json:"status"`
-		}{Status: state})
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Handle("GET /", http.FileServerFS(site))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := w.Header()
-		headers.Set("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
-		headers.Set("Pragma", "no-cache")
-		headers.Set("Expires", "0")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/"), r.URL.Path == "/healthz":
+			headers.Set("Cache-Control", "no-store")
+		case strings.HasPrefix(r.URL.Path, "/_app/immutable/"):
+			headers.Set("Cache-Control", "public, max-age=31536000, immutable")
+		default:
+			headers.Set("Cache-Control", "no-cache")
+		}
 		headers.Set("X-Content-Type-Options", "nosniff")
 		headers.Set("X-Frame-Options", "DENY")
-		headers.Set("X-XSS-Protection", "0")
 		if r.TLS != nil {
 			headers.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
