@@ -76,7 +76,7 @@ jobs:
             done
           db_url='postgresql://exptrack:test-password@exptrack-go-db:5432/exptrack?sslmode=disable'
           docker run --detach --name exptrack-go-preview --network exptrack-go-ci --read-only \
-            -e EXPTRACK_GO_DATABASE_URL="$db_url" -e EXPTRACK_SESSION_COOKIE_SECURE=false \
+            -e EXPTRACK_GO_DATABASE_URL="$db_url" -e EXPTRACK_SESSION_COOKIE_SECURE=false -e GOMAXPROCS=1 \
             -p 127.0.0.1:18080:8080 exptrack-go-preview
           base_url=http://127.0.0.1:18080
           test "$(curl -fsS --max-time 3 --retry 5 --retry-all-errors "$base_url/actuator/health")" = '{"status":"UP"}'

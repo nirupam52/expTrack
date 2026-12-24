@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestBrowserAuth(t *testing.T) {
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") {
 		t.Fatalf("EXPTRACK_TEST_URL must be an absolute HTTP(S) URL")
 	}
-	api := authClient{baseURL: baseURL, attempts: make(map[string]int)}
+	api := authClient{baseURL: baseURL, attempts: make(map[string]int), attemptsMu: new(sync.Mutex)}
 	suffix := strings.ToLower(rand.Text()) + "@example.com"
 	email, legacyEmail, legacyLongEmail := "preview-"+suffix, "spring-"+suffix, "spring-long-"+suffix
 	legacyLongPassword := strings.Repeat("🌱", 20) + "-legacy"
@@ -169,6 +170,21 @@ func TestBrowserAuth(t *testing.T) {
 		account.checkNullDate(t)
 	})
 
+	t.Run("overlapping sign-ins both succeed", func(t *testing.T) {
+		for _, user := range []struct{ email, password string }{
+			{legacyLongEmail, legacyLongPassword},
+			{email, strings.Repeat("🌱", 20) + " + &%first"},
+		} {
+			t.Run(user.email, func(t *testing.T) {
+				browser := newBrowser(t)
+				token, _ := api.csrf(t, browser)
+				t.Parallel()
+				api.login(t, browser, nil, token, user.email, user.password, http.StatusNoContent)
+				api.getSession(t, browser, nil, http.StatusOK)
+			})
+		}
+	})
+
 	t.Run("per-IP endpoint rate limits precede CSRF", func(t *testing.T) {
 		// Earlier subtests account for real POSTs from this same IP. Keep all the
 		// remaining attempts cheap by deliberately omitting the CSRF header.
@@ -225,8 +241,9 @@ func seedLegacyUsers(t *testing.T, registered, legacy, legacyLong string) *pgx.C
 }
 
 type authClient struct {
-	baseURL  string
-	attempts map[string]int
+	baseURL    string
+	attempts   map[string]int
+	attemptsMu *sync.Mutex
 }
 
 type request struct {
@@ -291,7 +308,9 @@ func (a authClient) send(t *testing.T, client *http.Client, method, path string,
 		req.AddCookie(input.cookie)
 	}
 	if method == http.MethodPost && (path == loginPath || path == registerPath) {
+		a.attemptsMu.Lock()
 		a.attempts[path]++
+		a.attemptsMu.Unlock()
 	}
 	res, err := client.Do(req)
 	if err != nil {

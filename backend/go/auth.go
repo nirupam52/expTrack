@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -99,7 +101,7 @@ func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
 		badRegistration(w, "Password must be between 15 and 64 characters")
 		return
 	}
-	if !api.startPasswordWork(w) {
+	if !api.startPasswordWork(w, r) {
 		return
 	}
 	defer func() { <-api.passwordWork }()
@@ -116,7 +118,7 @@ func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if !api.startPasswordWork(w) {
+	if !api.startPasswordWork(w, r) {
 		return
 	}
 	defer func() { <-api.passwordWork }()
@@ -141,15 +143,19 @@ func (api authAPI) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Do not queue unbounded password hashing work when all workers are busy.
-func (api authAPI) startPasswordWork(w http.ResponseWriter) bool {
+func (api authAPI) startPasswordWork(w http.ResponseWriter, r *http.Request) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
 	select {
 	case api.passwordWork <- struct{}{}:
-		return true
-	default:
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return false
+		if ctx.Err() == nil {
+			return true
+		}
+		<-api.passwordWork
+	case <-ctx.Done():
 	}
+	w.WriteHeader(http.StatusServiceUnavailable)
+	return false
 }
 
 func validEmailLength(email string) bool {
