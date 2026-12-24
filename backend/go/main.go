@@ -54,11 +54,13 @@ func routes(db *accounts, secure bool) http.Handler {
 	// The embed directive requires the web directory at build time.
 	site, _ := fs.Sub(assets, "web")
 	mux := http.NewServeMux()
-	api := authAPI{
-		accounts: db, sessions: newSessions(secure), limiter: newAuthLimiter(),
+	sessions := newSessions(secure)
+	auth := authAPI{
+		accounts: db, sessions: sessions, limiter: newAuthLimiter(),
 		passwordWork: make(chan struct{}, runtime.GOMAXPROCS(0)),
 	}
-	api.routes(mux)
+	auth.routes(mux)
+	(expenseAPI{pool: db.pool}).routes(mux, sessions)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	mux.HandleFunc("GET /actuator/health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)

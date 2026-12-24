@@ -1,19 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
-	"log"
-	"mime"
 	"net/http"
 	"net/mail"
-	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 )
-
-const maxAuthBody = 16 << 10
 
 type authAPI struct {
 	accounts     *accounts
@@ -63,7 +55,7 @@ func (api authAPI) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		authFailure(w, "read session account", err)
+		apiFailure(w, "read session account", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, account)
@@ -75,28 +67,21 @@ func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
 		Password        string `json:"password"`
 		DefaultCurrency string `json:"defaultCurrency"`
 	}
-	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if kind != "application/json" {
-		w.WriteHeader(http.StatusUnsupportedMediaType)
-		return
-	}
-	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody))
-	if err := body.Decode(&input); err != nil || body.Decode(&struct{}{}) != io.EOF {
-		badRegistration(w, "Registration is invalid")
+	if !decodeJSON(w, r, &input) {
 		return
 	}
 	address, err := mail.ParseAddress(input.Email)
-	if err != nil || address.Address != input.Email || !validEmailLength(input.Email) {
-		badRegistration(w, "Email is invalid")
+	if err != nil || address.Address != input.Email || utf16Length(input.Email) > 254 {
+		badRequest(w, "Email is invalid")
 		return
 	}
 	if !validCurrency(input.DefaultCurrency) {
-		badRegistration(w, "Currency is invalid")
+		badRequest(w, "Currency is invalid")
 		return
 	}
 	length := utf8.RuneCountInString(input.Password)
-	if length < 15 || length > 64 || strings.TrimSpace(input.Password) == "" {
-		badRegistration(w, "Password must be between 15 and 64 characters")
+	if length < 15 || length > 64 || javaBlank(input.Password) {
+		badRequest(w, "Password must be between 15 and 64 characters")
 		return
 	}
 	if !api.startPasswordWork(w) {
@@ -104,14 +89,14 @@ func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { <-api.passwordWork }()
 	if err := api.accounts.register(r.Context(), input.Email, input.Password, input.DefaultCurrency); err != nil {
-		authFailure(w, "register account", err)
+		apiFailure(w, "register account", err)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
 }
 
 func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBody)
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	if err := r.ParseForm(); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -126,7 +111,7 @@ func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		authFailure(w, "authenticate account", err)
+		apiFailure(w, "authenticate account", err)
 		return
 	}
 	if !api.sessions.signIn(w, r, userID) {
@@ -150,30 +135,4 @@ func (api authAPI) startPasswordWork(w http.ResponseWriter) bool {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return false
 	}
-}
-
-func validEmailLength(email string) bool {
-	// Jakarta @Size counts UTF-16 code units.
-	length := 0
-	for _, r := range email {
-		length += utf16.RuneLen(r)
-	}
-	return length <= 254
-}
-
-func badRegistration(w http.ResponseWriter, detail string) {
-	writeJSON(w, http.StatusBadRequest, struct {
-		Detail string `json:"detail"`
-	}{Detail: detail})
-}
-
-func authFailure(w http.ResponseWriter, operation string, err error) {
-	log.Printf("%s failed (%T)", operation, err)
-	w.WriteHeader(http.StatusInternalServerError)
-}
-
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
 }

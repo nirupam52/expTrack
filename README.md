@@ -32,7 +32,8 @@ docker run --rm -p 127.0.0.1:18080:8080 \
   -e EXPTRACK_GO_DATABASE_URL -e EXPTRACK_SESSION_COOKIE_SECURE=false exptrack-go-preview
 ```
 
-Open http://localhost:18080. Registration and sign-in use PostgreSQL. After sign-in, the ledger remains unavailable. Use the standard Compose stack for the working app.
+Open http://localhost:18080. Sign in to add, edit, search, and delete expenses or view the dashboard.
+Use the standard Compose stack to change your password or default currency.
 
 To export the Linux binary instead, use:
 

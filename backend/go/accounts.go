@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -71,7 +70,7 @@ func (a *accounts) register(ctx context.Context, email, password, currency strin
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	email = cases.Lower(language.Und).String(trimEmail(email))
+	email = cases.Lower(language.Und).String(javaTrim(email))
 	return pgx.BeginTxFunc(ctx, a.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// Serialize Go registrations that match Java's case-insensitive lookup.
 		// The existing lower(email) index remains the backstop for other writers.
@@ -92,7 +91,7 @@ func (a *accounts) authenticate(ctx context.Context, email, password string) (in
 	// Match Spring Data's IgnoreCase lookup, including database collation.
 	rows, err := a.pool.Query(ctx, `
 		SELECT id, password_hash FROM users WHERE upper(email) = upper($1) AND id <> 0 LIMIT 2`,
-		trimEmail(email))
+		javaTrim(email))
 	if err != nil {
 		return 0, fmt.Errorf("look up credentials: %w", err)
 	}
@@ -125,11 +124,6 @@ func (a *accounts) session(ctx context.Context, userID int64) (accountSession, e
 		return accountSession{}, fmt.Errorf("look up account session: %w", err)
 	}
 	return session, nil
-}
-
-func trimEmail(email string) string {
-	// Java's String.trim removes only characters U+0000 through U+0020.
-	return strings.TrimFunc(email, func(r rune) bool { return r <= ' ' })
 }
 
 func bcryptPassword(password string) []byte {
