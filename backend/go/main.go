@@ -15,7 +15,7 @@ func main() {
 	// The embed directive requires the web directory at build time.
 	site, _ := fs.Sub(assets, "web")
 	mux := http.NewServeMux()
-	mux.Handle("GET /", http.FileServerFS(site))
+	mux.Handle("GET /", http.FileServerFS(staticFiles{site}))
 
 	server := &http.Server{
 		Addr:              ":8080",

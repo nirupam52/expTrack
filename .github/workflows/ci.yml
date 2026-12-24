@@ -62,6 +62,7 @@ jobs:
           curl -fsS --retry 5 --retry-connrefused "$base_url/" -o "$RUNNER_TEMP/exptrack-index.html"
           asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
           test -n "$asset"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base_url${asset%/*}/")" = 404
           content_type=$(curl -fsS "$base_url$asset" -o "$RUNNER_TEMP/exptrack-app.js" -w '%{content_type}')
           case "${content_type%%;*}" in
             text/javascript|application/javascript) ;;
