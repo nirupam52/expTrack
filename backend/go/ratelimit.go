@@ -1,14 +1,13 @@
 package main
 
 import (
+	"container/list"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/hashicorp/golang-lru/v2/simplelru"
 )
 
 const (
@@ -23,20 +22,25 @@ type authClient struct {
 }
 
 type authAttempts struct {
+	client    authClient
 	windowEnd time.Time
 	count     int
 }
 
 type authLimiter struct {
 	mu             sync.Mutex
-	cache          *simplelru.LRU[authClient, authAttempts]
+	clients        map[authClient]*list.Element
+	recent         list.List // Most recently used client first.
 	now            func() time.Time
 	trustedProxies []netip.Prefix
 }
 
 func newAuthLimiter(trustedProxies []netip.Prefix) *authLimiter {
-	cache, _ := simplelru.NewLRU[authClient, authAttempts](authMaxKeys, nil)
-	return &authLimiter{cache: cache, now: time.Now, trustedProxies: trustedProxies}
+	return &authLimiter{
+		clients:        make(map[authClient]*list.Element),
+		now:            time.Now,
+		trustedProxies: trustedProxies,
+	}
 }
 
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
@@ -84,14 +88,26 @@ func (l *authLimiter) accepts(r *http.Request) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	attempts, ok := l.cache.Get(client)
-	if !ok || !now.Before(attempts.windowEnd) {
-		attempts = authAttempts{windowEnd: now.Add(authWindow)}
+	entry := l.clients[client]
+	if entry == nil {
+		if len(l.clients) == authMaxKeys {
+			entry = l.recent.Back()
+			delete(l.clients, entry.Value.(*authAttempts).client)
+		} else {
+			entry = l.recent.PushFront(new(authAttempts))
+		}
+		*entry.Value.(*authAttempts) = authAttempts{client: client, windowEnd: now.Add(authWindow)}
+		l.clients[client] = entry
+	}
+	l.recent.MoveToFront(entry)
+	attempts := entry.Value.(*authAttempts)
+	if !now.Before(attempts.windowEnd) {
+		attempts.windowEnd = now.Add(authWindow)
+		attempts.count = 0
 	}
 	if attempts.count == authMaxAttempts {
 		return false
 	}
 	attempts.count++
-	l.cache.Add(client, attempts)
 	return true
 }

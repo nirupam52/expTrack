@@ -14,6 +14,12 @@ var initialSchema string
 
 const schemaVersion = 1
 
+type schemaVersionError int
+
+func (v schemaVersionError) Error() string {
+	return fmt.Sprintf("database schema version %d is not supported (expected %d)", int(v), schemaVersion)
+}
+
 func prepareSchema(ctx context.Context, pool *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		// Serialize first startup and keep the version and DDL in one transaction.
@@ -37,7 +43,7 @@ func prepareSchema(ctx context.Context, pool *pgxpool.Pool) error {
 			_, err := tx.Exec(ctx, `INSERT INTO exptrack_schema (version) VALUES ($1)`, schemaVersion)
 			return err
 		default:
-			return fmt.Errorf("database schema version %d is not supported (expected %d)", version, schemaVersion)
+			return schemaVersionError(version)
 		}
 	})
 }

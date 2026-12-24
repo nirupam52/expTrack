@@ -1,15 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"unicode/utf16"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const maxRequestBody = 16 << 10
@@ -35,31 +37,38 @@ func (s *sessions) requireUser(next func(http.ResponseWriter, *http.Request, int
 	}
 }
 
-func (s *sessions) checkAccountLookup(w http.ResponseWriter, r *http.Request, err error) bool {
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, pgx.ErrNoRows):
+func accountFailure(w http.ResponseWriter, r *http.Request, s *sessions, err error) {
+	if errors.Is(err, errAccountNotFound) {
 		s.signOut(w, r)
 		w.WriteHeader(http.StatusUnauthorized)
-	default:
-		apiFailure(w, "look up signed-in account", err)
+		return
 	}
-	return false
+	apiFailure(w, "look up signed-in account", err)
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+var (
+	errUnsupportedMediaType = errors.New("unsupported media type")
+	errInvalidBody          = errors.New("Request body is invalid")
+)
+
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if kind != "application/json" {
-		w.WriteHeader(http.StatusUnsupportedMediaType)
-		return false
+		return errUnsupportedMediaType
 	}
 	body := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
 	if err := body.Decode(dst); err != nil || body.Decode(&struct{}{}) != io.EOF {
-		badRequest(w, "Request body is invalid")
-		return false
+		return errInvalidBody
 	}
-	return true
+	return nil
+}
+
+func inputFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, errUnsupportedMediaType) {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	badRequest(w, err.Error())
 }
 
 func badRequest(w http.ResponseWriter, detail string) {
@@ -69,8 +78,26 @@ func badRequest(w http.ResponseWriter, detail string) {
 }
 
 func apiFailure(w http.ResponseWriter, operation string, err error) {
-	log.Printf("%s failed (%T)", operation, err)
+	slog.Error("request failed", "operation", operation, "error", errorKind(err))
 	w.WriteHeader(http.StatusInternalServerError)
+}
+
+// Database errors can contain connection details, queries, or user input.
+func errorKind(err error) string {
+	var postgres *pgconn.PgError
+	var version schemaVersionError
+	switch {
+	case errors.As(err, &postgres):
+		return "PostgreSQL SQLSTATE " + postgres.Code
+	case errors.As(err, &version):
+		return version.Error()
+	case errors.Is(err, context.Canceled):
+		return "request canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	default:
+		return fmt.Sprintf("%T", err)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

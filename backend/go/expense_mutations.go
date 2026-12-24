@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-type expenseMutationRequest struct {
+type expenseInput struct {
 	Title      string  `json:"title"`
 	Amount     string  `json:"amount"`
 	CategoryID *int32  `json:"categoryId"`
@@ -19,11 +19,16 @@ type expenseMutationRequest struct {
 	Currency   *string `json:"currency"`
 }
 
-func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMutationRequest, time.Time) {
-	var input expenseMutationRequest
-	if !decodeJSON(w, r, &input) {
-		return nil, time.Time{}
+func readExpense(w http.ResponseWriter, r *http.Request) (expenseInput, time.Time, error) {
+	var input expenseInput
+	if err := readJSON(w, r, &input); err != nil {
+		return expenseInput{}, time.Time{}, err
 	}
+	date, err := input.normalize()
+	return input, date, err
+}
+
+func (input *expenseInput) normalize() (time.Time, error) {
 	title := strings.TrimSpace(input.Title)
 	var detail string
 	switch {
@@ -47,13 +52,11 @@ func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMuta
 		detail = "Currency is invalid"
 	}
 	if detail != "" {
-		badRequest(w, detail)
-		return nil, time.Time{}
+		return time.Time{}, errors.New(detail)
 	}
 	date, err := time.Parse(time.DateOnly, strings.TrimSpace(input.Date))
 	if err != nil {
-		badRequest(w, "Date is invalid")
-		return nil, time.Time{}
+		return time.Time{}, errors.New("Date is invalid")
 	}
 	input.Title = title
 	if input.Note != nil {
@@ -64,7 +67,7 @@ func decodeExpenseMutation(w http.ResponseWriter, r *http.Request) (*expenseMuta
 			*input.Note = note
 		}
 	}
-	return &input, date
+	return date, nil
 }
 
 func badExpenseAmount(w http.ResponseWriter, err error) {
@@ -86,8 +89,9 @@ func expensePathID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 }
 
 func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, userID int64) {
-	input, date := decodeExpenseMutation(w, r)
-	if input == nil {
+	input, date, err := readExpense(w, r)
+	if err != nil {
+		inputFailure(w, err)
 		return
 	}
 	ctx := r.Context()
@@ -95,8 +99,9 @@ func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, userID int6
 	if input.Currency != nil {
 		currency = *input.Currency
 	} else {
-		err := api.pool.QueryRow(ctx, `SELECT default_currency FROM users WHERE id = $1`, userID).Scan(&currency)
-		if !api.sessions.checkAccountLookup(w, r, err) {
+		currency, err = accountCurrency(ctx, api.pool, userID)
+		if err != nil {
+			accountFailure(w, r, api.sessions, err)
 			return
 		}
 	}
@@ -126,13 +131,14 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, userID int6
 	if !ok {
 		return
 	}
-	input, date := decodeExpenseMutation(w, r)
-	if input == nil {
+	input, date, err := readExpense(w, r)
+	if err != nil {
+		inputFailure(w, err)
 		return
 	}
 	ctx := r.Context()
 	var currency string
-	err := api.pool.QueryRow(ctx, `SELECT currency FROM expenses WHERE id = $1 AND user_id = $2`, id, userID).Scan(&currency)
+	err = api.pool.QueryRow(ctx, `SELECT currency FROM expenses WHERE id = $1 AND user_id = $2`, id, userID).Scan(&currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.WriteHeader(http.StatusNotFound)
 		return

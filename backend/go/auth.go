@@ -8,7 +8,7 @@ import (
 )
 
 type authAPI struct {
-	accounts     *accounts
+	accounts     accounts
 	sessions     *sessions
 	limiter      *authLimiter
 	passwordWork chan struct{}
@@ -42,9 +42,11 @@ func (api authAPI) csrf(w http.ResponseWriter, r *http.Request) {
 
 func (api authAPI) session(w http.ResponseWriter, r *http.Request, userID int64) {
 	account, err := api.accounts.session(r.Context(), userID)
-	if api.sessions.checkAccountLookup(w, r, err) {
-		writeJSON(w, http.StatusOK, account)
+	if err != nil {
+		accountFailure(w, r, api.sessions, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, account)
 }
 
 func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +55,8 @@ func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
 		Password        string `json:"password"`
 		DefaultCurrency string `json:"defaultCurrency"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if err := readJSON(w, r, &input); err != nil {
+		inputFailure(w, err)
 		return
 	}
 	email := canonicalEmail(input.Email)
@@ -127,7 +130,8 @@ func (api authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request,
 	var input struct {
 		DefaultCurrency string `json:"defaultCurrency"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if err := readJSON(w, r, &input); err != nil {
+		inputFailure(w, err)
 		return
 	}
 	if !validCurrency(input.DefaultCurrency) {
@@ -135,9 +139,11 @@ func (api authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	account, err := api.accounts.updateDefaultCurrency(r.Context(), userID, input.DefaultCurrency)
-	if api.sessions.checkAccountLookup(w, r, err) {
-		writeJSON(w, http.StatusOK, account)
+	if err != nil {
+		accountFailure(w, r, api.sessions, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, account)
 }
 
 func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID int64) {
@@ -146,7 +152,8 @@ func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID
 		NewPassword             string `json:"newPassword"`
 		NewPasswordConfirmation string `json:"newPasswordConfirmation"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if err := readJSON(w, r, &input); err != nil {
+		inputFailure(w, err)
 		return
 	}
 	if !validPassword(input.NewPassword) {
@@ -158,7 +165,8 @@ func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID
 		return
 	}
 	hash, err := api.accounts.passwordHash(r.Context(), userID)
-	if !api.sessions.checkAccountLookup(w, r, err) {
+	if err != nil {
+		accountFailure(w, r, api.sessions, err)
 		return
 	}
 	var replacement string
@@ -209,6 +217,8 @@ func (api authAPI) runPasswordWork(w http.ResponseWriter, r *http.Request, work 
 	case api.passwordWork <- struct{}{}:
 		defer func() { <-api.passwordWork }()
 	case <-ctx.Done():
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return false
 	}
 	if ctx.Err() != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
