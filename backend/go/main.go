@@ -73,7 +73,7 @@ func routes(db *accounts, secure bool) http.Handler {
 			Status string `json:"status"`
 		}{Status: state})
 	})
-	mux.Handle("GET /", http.FileServerFS(site))
+	mux.Handle("GET /", http.FileServerFS(staticFiles{site}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headers := w.Header()
 		headers.Set("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate")
