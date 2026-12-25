@@ -14,7 +14,7 @@ services:
       EXPTRACK_DATABASE_PASSWORD: ${EXPTRACK_DATABASE_PASSWORD:-exptrack}
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health"]
-      start_period: 30s
+      start_period: 60s
 
 volumes:
   java-postgres-data:

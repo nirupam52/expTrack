@@ -30,7 +30,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test
-      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
 
   backend:
     runs-on: ubuntu-latest
@@ -56,11 +57,6 @@ jobs:
         runtime: [java, go]
     env:
       RUNTIME: ${{ matrix.runtime }}
-      EXPTRACK_HTTP_PORT: 18080
-      EXPTRACK_SESSION_COOKIE_SECURE: "false"
-      CONTRACT_BASE_URL: http://127.0.0.1:18080
-      # Exercise overlapping sign-ins with one password worker.
-      GOMAXPROCS: "1"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -75,41 +71,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Check core behavior with a fresh PostgreSQL database
         shell: bash
-        run: |
-          stack=(docker compose -p "contract-$RUNTIME" -f compose.yaml)
-          if [[ "$RUNTIME" == java ]]; then
-            stack+=(-f compose.java-baseline.yaml)
-          fi
-          cleanup() {
-            if (( $? != 0 )); then
-              "${stack[@]}" logs app postgres || true
-            fi
-            "${stack[@]}" down --volumes || true
-          }
-          trap cleanup EXIT
-          "${stack[@]}" up --build --wait --wait-timeout 120
-          if [[ "$RUNTIME" == go ]]; then
-            container_id=$("${stack[@]}" ps -q app)
-            docker inspect "$container_id" | jq -e '.[0] |
-              .Config.User == "10001:10001" and .HostConfig.ReadonlyRootfs and
-              (.HostConfig.CapDrop | index("ALL") != null) and
-              (.HostConfig.SecurityOpt | index("no-new-privileges:true") != null)' >/dev/null
-            curl -fsS "$CONTRACT_BASE_URL/" -o "$RUNNER_TEMP/exptrack-index.html"
-            asset=$(grep -oE '/_app/immutable/[^"[:space:]]+\.js' "$RUNNER_TEMP/exptrack-index.html" | sed -n '1p')
-            test -n "$asset"
-            test "$(curl -sS -o /dev/null -w '%{http_code}' "$CONTRACT_BASE_URL${asset%/*}/")" = 404
-            curl -fsS "$CONTRACT_BASE_URL$asset" -D "$RUNNER_TEMP/exptrack-headers" -o "$RUNNER_TEMP/exptrack-app.js"
-            test -s "$RUNNER_TEMP/exptrack-app.js"
-            grep -qiE '^Content-Type: (text|application)/javascript' "$RUNNER_TEMP/exptrack-headers"
-            grep -qi '^Cache-Control: public, max-age=31536000, immutable' "$RUNNER_TEMP/exptrack-headers"
-            docker build --target go-build -t exptrack-go-test .
-            docker run --rm --network contract-go_default -e CGO_ENABLED=0 \
-              -e EXPTRACK_TEST_URL=http://app:8080 \
-              -e 'EXPTRACK_TEST_DATABASE_URL=postgresql://exptrack:exptrack@postgres:5432/exptrack?sslmode=disable' \
-              exptrack-go-test go test -count=1 ./...
-          fi
-          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/behavior-$RUNTIME.json" \
-            npm --prefix frontend run test:contract -- --reporter=line,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/behavior-${{ matrix.runtime }}.json
+        run: bash scripts/verify.sh "$RUNTIME"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
