@@ -4,8 +4,8 @@ const categories = [{ id: 1, name: 'Groceries' }, { id: 2, name: 'Transport' }];
 const session = { email: 'test@example.com', defaultCurrency: 'USD', createdAt: '2026-01-15T10:30:00Z' };
 const dashboard = {
 	month: '2026-08',
-	currencies: [{ currency: 'USD', totalMinor: '4250', categories: [{ categoryId: 1, amountMinor: '3000' }, { categoryId: 2, amountMinor: '1250' }] }],
-	recentExpenses: [{ id: 1, title: 'Market', amountMinor: '3000', categoryId: 1, date: '2026-08-10', currency: 'USD', note: null }]
+	currencies: [{ currency: 'USD', fractionDigits: 2, totalMinor: '4250', categories: [{ categoryId: 1, amountMinor: '3000' }, { categoryId: 2, amountMinor: '1250' }] }],
+	recentExpenses: [{ id: 1, title: 'Market', amountMinor: '3000', categoryId: 1, date: '2026-08-10', currency: 'USD', fractionDigits: 2, note: null }]
 };
 
 async function mockLedger(page: Page) {
@@ -21,7 +21,10 @@ test('loads the dashboard', async ({ page }) => {
 
 	await expect(page.getByRole('heading', { name: 'August 2026' })).toBeVisible();
 	await expect(page.getByText('$42.50')).toBeVisible();
-	await expect(page.getByText('Market')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' })).toContainText('$30.00');
+	const recent = page.getByRole('region', { name: 'Latest expenses' });
+	await expect(recent.getByText('Market')).toBeVisible();
+	await expect(recent.getByText('$30.00')).toBeVisible();
 });
 
 test('uses a fixed mobile dock and a wide desktop header navigation', async ({ page }) => {
