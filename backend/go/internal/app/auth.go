@@ -1,10 +1,9 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"net/http"
-	"time"
+	"sync"
 )
 
 type authAPI struct {
@@ -12,9 +11,13 @@ type authAPI struct {
 	sessions     *sessions
 	limiter      *authLimiter
 	passwordWork chan struct{}
+
+	// Serialize credential rechecks and password updates through their
+	// session changes. Acquire these locks before any session-store lock.
+	credentialLocks [64]sync.Mutex
 }
 
-func (api authAPI) routes(mux *http.ServeMux) {
+func (api *authAPI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/auth/csrf", api.csrf)
 	mux.HandleFunc("GET /api/auth/session", api.sessions.requireUser(api.session))
 	mux.HandleFunc("POST /api/auth/register", api.limitAttempts(api.sessions.requireCSRF(api.register)))
@@ -24,7 +27,7 @@ func (api authAPI) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/account/password", api.sessions.requireCSRF(api.sessions.requireUser(api.changePassword)))
 }
 
-func (api authAPI) limitAttempts(next http.HandlerFunc) http.HandlerFunc {
+func (api *authAPI) limitAttempts(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !api.limiter.accepts(r) {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -34,13 +37,13 @@ func (api authAPI) limitAttempts(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (api authAPI) csrf(w http.ResponseWriter, r *http.Request) {
+func (api *authAPI) csrf(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		Token string `json:"token"`
 	}{Token: api.sessions.csrf(w, r)})
 }
 
-func (api authAPI) session(w http.ResponseWriter, r *http.Request, userID int64) {
+func (api *authAPI) session(w http.ResponseWriter, r *http.Request, userID int64) {
 	account, err := api.accounts.session(r.Context(), userID)
 	if err != nil {
 		accountFailure(w, r, api.sessions, err)
@@ -49,7 +52,7 @@ func (api authAPI) session(w http.ResponseWriter, r *http.Request, userID int64)
 	writeJSON(w, http.StatusOK, account)
 }
 
-func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
+func (api *authAPI) register(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Email           string `json:"email"`
 		Password        string `json:"password"`
@@ -59,74 +62,43 @@ func (api authAPI) register(w http.ResponseWriter, r *http.Request) {
 		inputFailure(w, err)
 		return
 	}
-	email := canonicalEmail(input.Email)
-	if email == "" {
-		badRequest(w, "Email is invalid")
-		return
-	}
-	if !validCurrency(input.DefaultCurrency) {
-		badRequest(w, "Currency is invalid")
-		return
-	}
-	if !validPassword(input.Password) {
-		badRequest(w, "Password must be between 15 and 64 characters")
-		return
-	}
-	var hash string
-	if !api.runPasswordWork(w, r, func() { hash = hashPassword(input.Password) }) {
-		return
-	}
-	if err := api.accounts.register(r.Context(), email, hash, input.DefaultCurrency); err != nil {
+	err := api.registerAccount(r.Context(), input.Email, input.Password, input.DefaultCurrency)
+	var invalid validationError
+	switch {
+	case errors.As(err, &invalid):
+		badRequest(w, invalid.detail)
+	case errors.Is(err, errPasswordWorkUnavailable):
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case err != nil:
 		apiFailure(w, "register account", err)
-		return
+	default:
+		w.WriteHeader(http.StatusCreated)
 	}
-	w.WriteHeader(http.StatusCreated)
 }
 
-func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
+func (api *authAPI) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	if err := r.ParseForm(); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	account, err := api.accounts.credentials(r.Context(), r.PostForm.Get("username"))
-	if err != nil {
-		apiFailure(w, "look up credentials", err)
-		return
-	}
-	password := r.PostForm.Get("password")
-	var matches bool
-	if !api.runPasswordWork(w, r, func() { matches = verifyPassword(account.Hash, password) }) {
-		return
-	}
-	if !matches {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	signedIn, err := api.signIn(w, r, account)
+	cookie, err := api.authenticate(r.Context(), r.PostForm.Get("username"), r.PostForm.Get("password"), requestSessionProof(r))
 	switch {
+	case errors.Is(err, errPasswordWorkUnavailable):
+		w.WriteHeader(http.StatusServiceUnavailable)
 	case errors.Is(err, errInvalidCredentials):
 		w.WriteHeader(http.StatusUnauthorized)
+	case errors.Is(err, errInvalidSessionProof):
+		w.WriteHeader(http.StatusForbidden)
 	case err != nil:
 		apiFailure(w, "authenticate account", err)
-	case !signedIn:
-		w.WriteHeader(http.StatusForbidden)
 	default:
+		api.sessions.writeCookie(w, cookie)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func (api authAPI) signIn(w http.ResponseWriter, r *http.Request, account credentials) (bool, error) {
-	lock := api.sessions.credentialLock(account.ID)
-	lock.Lock()
-	defer lock.Unlock()
-	if err := api.accounts.currentCredentials(r.Context(), account); err != nil {
-		return false, err
-	}
-	return api.sessions.signIn(w, r, account.ID), nil
-}
-
-func (api authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request, userID int64) {
+func (api *authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request, userID int64) {
 	var input struct {
 		DefaultCurrency string `json:"defaultCurrency"`
 	}
@@ -135,7 +107,7 @@ func (api authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if !validCurrency(input.DefaultCurrency) {
-		badRequest(w, "Currency is invalid")
+		badRequest(w, invalidCurrencyDetail)
 		return
 	}
 	account, err := api.accounts.updateDefaultCurrency(r.Context(), userID, input.DefaultCurrency)
@@ -146,7 +118,7 @@ func (api authAPI) updateDefaultCurrency(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, account)
 }
 
-func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID int64) {
+func (api *authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID int64) {
 	var input struct {
 		CurrentPassword         string `json:"currentPassword"`
 		NewPassword             string `json:"newPassword"`
@@ -156,74 +128,27 @@ func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID
 		inputFailure(w, err)
 		return
 	}
-	if !validPassword(input.NewPassword) {
-		badRequest(w, "New password must be between 15 and 64 characters")
-		return
-	}
-	if input.NewPassword != input.NewPasswordConfirmation {
-		badRequest(w, "New password and confirmation do not match")
-		return
-	}
-	hash, err := api.accounts.passwordHash(r.Context(), userID)
-	if err != nil {
-		accountFailure(w, r, api.sessions, err)
-		return
-	}
-	var replacement string
-	if !api.runPasswordWork(w, r, func() {
-		if verifyPassword(hash, input.CurrentPassword) {
-			replacement = hashPassword(input.NewPassword)
-		}
-	}) {
-		return
-	}
-	if replacement == "" {
-		badRequest(w, "Current password is incorrect")
-		return
-	}
-
-	lock := api.sessions.credentialLock(userID)
-	lock.Lock()
-	defer lock.Unlock()
-	if api.sessions.userID(r) != userID {
+	cookie, err := api.replaceAccountPassword(r.Context(), userID, sessionID(r), input.CurrentPassword, input.NewPassword, input.NewPasswordConfirmation)
+	// Clearing the cookie is required even if the COMMIT result is unknown.
+	api.sessions.writeCookie(w, cookie)
+	var invalid validationError
+	switch {
+	case errors.As(err, &invalid):
+		badRequest(w, invalid.detail)
+	case errors.Is(err, errPasswordWorkUnavailable):
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case errors.Is(err, errSessionEnded):
 		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-	updated, err := api.accounts.replacePassword(r.Context(), userID, hash, replacement)
-	if updated {
-		api.sessions.revokeAccount(userID)
-		api.sessions.setCookie(w, "", -1)
-	}
-	if errors.Is(err, errInvalidCredentials) {
-		badRequest(w, "Current password is incorrect")
-		return
-	}
-	if err != nil {
+	case errors.Is(err, errAccountNotFound):
+		accountFailure(w, r, api.sessions, err)
+	case err != nil:
 		apiFailure(w, "change password", err)
-		return
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
-func (api authAPI) logout(w http.ResponseWriter, r *http.Request) {
-	api.sessions.signOut(w, r)
+func (api *authAPI) logout(w http.ResponseWriter, r *http.Request) {
+	api.sessions.writeCookie(w, api.sessions.signOut(sessionID(r)))
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (api authAPI) runPasswordWork(w http.ResponseWriter, r *http.Request, work func()) bool {
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	select {
-	case api.passwordWork <- struct{}{}:
-		defer func() { <-api.passwordWork }()
-	case <-ctx.Done():
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return false
-	}
-	if ctx.Err() != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		return false
-	}
-	work()
-	return true
 }

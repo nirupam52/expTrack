@@ -1,45 +1,11 @@
 package app
 
-import (
-	"fmt"
-	"net/http"
-	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-)
-
-const expenseColumns = "id, title, amount_minor, category_id, expense_date, currency, note"
+import "net/http"
 
 type expenseAPI struct {
-	pool     *pgxpool.Pool
+	ledger   ledgerStore
+	accounts *accounts
 	sessions *sessions
-}
-
-type expense struct {
-	ID             int32   `json:"id"`
-	Title          string  `json:"title"`
-	AmountMinor    int64   `json:"amountMinor,string"`
-	CategoryID     int32   `json:"categoryId"`
-	Date           string  `json:"date"`
-	Currency       string  `json:"currency"`
-	FractionDigits int     `json:"fractionDigits"`
-	Note           *string `json:"note"`
-}
-
-func scanExpense(row pgx.CollectableRow) (expense, error) {
-	var item expense
-	var date time.Time
-	if err := row.Scan(&item.ID, &item.Title, &item.AmountMinor, &item.CategoryID, &date, &item.Currency, &item.Note); err != nil {
-		return item, err
-	}
-	digits, ok := currencyFractionDigits(item.Currency)
-	if !ok {
-		return item, fmt.Errorf("unsupported recorded currency %q", item.Currency)
-	}
-	item.FractionDigits = digits
-	item.Date = date.Format(time.DateOnly)
-	return item, nil
 }
 
 type category struct {

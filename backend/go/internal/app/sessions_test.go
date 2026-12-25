@@ -33,10 +33,13 @@ func TestBrowserSessionConcurrentRotationAndIdleExpiry(t *testing.T) {
 	for _, request := range login {
 		go func() {
 			<-start
-			response := httptest.NewRecorder()
-			if !store.signIn(response, request, 42) {
-				response = nil
+			cookie, ok := store.rotate(requestSessionProof(request), 42)
+			if !ok {
+				results <- nil
+				return
 			}
+			response := httptest.NewRecorder()
+			store.writeCookie(response, cookie)
 			results <- response
 		}()
 	}
@@ -66,15 +69,15 @@ func TestBrowserSessionConcurrentRotationAndIdleExpiry(t *testing.T) {
 	}
 
 	clock = clock.Add(29 * time.Minute)
-	if id := store.userID(request); id != 42 {
+	if id := store.userID(sessionID(request)); id != 42 {
 		t.Fatalf("session was not signed in before the idle cutoff: %d", id)
 	}
 	clock = clock.Add(29 * time.Minute)
-	if id := store.userID(request); id != 42 {
+	if id := store.userID(sessionID(request)); id != 42 {
 		t.Fatalf("session expired despite signed-in activity: %d", id)
 	}
 	clock = clock.Add(30 * time.Minute)
-	if id := store.userID(request); id != 0 {
+	if id := store.userID(sessionID(request)); id != 0 {
 		t.Fatalf("session was still signed in at the idle cutoff: %d", id)
 	}
 }
@@ -91,10 +94,12 @@ func TestAnonymousSessionLimitPreservesSignedInSessions(t *testing.T) {
 		return r
 	}
 
-	login := httptest.NewRecorder()
-	if !store.signIn(login, request(), 42) {
+	cookie, ok := store.rotate(requestSessionProof(request()), 42)
+	if !ok {
 		t.Fatal("could not sign in using a new anonymous session")
 	}
+	login := httptest.NewRecorder()
+	store.writeCookie(login, cookie)
 	signedIn := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
 	signedIn.AddCookie(browserSessionCookie(t, login))
 
@@ -109,7 +114,7 @@ func TestAnonymousSessionLimitPreservesSignedInSessions(t *testing.T) {
 	if store.acceptsCSRF(older) {
 		t.Fatal("oldest anonymous session was not evicted")
 	}
-	if !store.acceptsCSRF(recent) || store.userID(signedIn) != 42 {
+	if !store.acceptsCSRF(recent) || store.userID(sessionID(signedIn)) != 42 {
 		t.Fatal("anonymous cap evicted an active session")
 	}
 }
@@ -124,10 +129,12 @@ func TestBrowserSessionRevokesOnlyTargetAccount(t *testing.T) {
 		login.AddCookie(browserSessionCookie(t, csrf))
 		login.Header.Set("X-CSRF-TOKEN", token)
 
-		rotated := httptest.NewRecorder()
-		if !store.signIn(rotated, login, userID) {
+		cookie, ok := store.rotate(requestSessionProof(login), userID)
+		if !ok {
 			t.Fatal("sign in failed")
 		}
+		rotated := httptest.NewRecorder()
+		store.writeCookie(rotated, cookie)
 		req := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
 		req.AddCookie(browserSessionCookie(t, rotated))
 		req.Header.Set("X-CSRF-TOKEN", store.csrf(httptest.NewRecorder(), req))
@@ -135,14 +142,18 @@ func TestBrowserSessionRevokesOnlyTargetAccount(t *testing.T) {
 	}
 
 	first, second, unrelated := signIn(42), signIn(42), signIn(43)
-	store.revokeAccount(42)
+	response := httptest.NewRecorder()
+	store.writeCookie(response, store.revokeAccount(42))
+	if cookie := browserSessionCookie(t, response); cookie.MaxAge != -1 || cookie.Value != "" {
+		t.Errorf("revocation did not clear the browser's cookie: %v", cookie)
+	}
 
 	for _, req := range []*http.Request{first, second} {
-		if store.userID(req) != 0 || store.acceptsCSRF(req) {
+		if store.userID(sessionID(req)) != 0 || store.acceptsCSRF(req) {
 			t.Error("revoked browser retained authentication or CSRF access")
 		}
 	}
-	if store.userID(unrelated) != 43 || !store.acceptsCSRF(unrelated) {
+	if store.userID(sessionID(unrelated)) != 43 || !store.acceptsCSRF(unrelated) {
 		t.Error("revocation invalidated an unrelated account")
 	}
 }
