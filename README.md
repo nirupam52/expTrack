@@ -36,6 +36,18 @@ docker build --target go-binary --output type=local,dest=./dist .
 
 `dist/exptrack` includes the frontend and listens on port 8080. `dist/exptrack healthcheck` probes the running server.
 
+To build and run without Docker, install Go 1.27.5 and Node 24. Run these commands from the repository root:
+
+```sh
+mkdir -p dist
+(cd backend/go && go build -o ../../dist/exptrack ./cmd/exptrack)
+npm --prefix frontend ci
+npm --prefix frontend run build
+./dist/exptrack
+```
+
+This build reads the frontend from `frontend/build`, relative to the working directory. To run it from another directory or use a different frontend build, set `EXPTRACK_WEB_DIR` to the directory that contains the built `index.html`.
+
 ## Develop
 
 ```sh
@@ -46,7 +58,20 @@ Open http://localhost:5173 for the Svelte dev server. The Go API is at http://lo
 
 ## Verify the app
 
-Install Node 24, Docker Compose, and `curl`. Set up the frontend tests once:
+For fast Go checks, install Go 1.27.5 and a C compiler for the race detector. These checks do not need Docker, PostgreSQL, Node, or frontend build files:
+
+```sh
+cd backend/go
+gofmt -l .
+go mod tidy -diff
+go vet -tags=integration ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags=integration -checks='SA*,S*,U1000' ./...
+go test -race ./...
+```
+
+`gofmt -l .` lists any files that need formatting.
+
+For live checks, install Node 24, Docker Compose, and `curl`. Set up the frontend tests once:
 
 ```sh
 npm --prefix frontend ci
@@ -61,6 +86,6 @@ Run the same live Go checks as CI from the repository root:
 bash scripts/verify.sh
 ```
 
-The runner checks the packaged app, runs the Go tests, and runs the Chromium contract against disposable PostgreSQL. It prints stack logs on failure and removes its own containers and data.
+The runner checks the packaged app and runs tagged Go REST and schema tests and the Chromium contract against disposable PostgreSQL. It sets `EXPTRACK_TEST_URL` and `EXPTRACK_TEST_DATABASE_URL` for the Go tests. It prints stack logs on failure and removes its own containers and data.
 
 For focused frontend checks, run `npm --prefix frontend test` or `npm --prefix frontend run test:browser`. The browser suite uses mock API responses and does not need Docker.

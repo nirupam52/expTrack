@@ -53,7 +53,7 @@ docker build --target go-build --iidfile "$tmp/go-test-image" .
 docker run --rm --network "${project}_default" -e CGO_ENABLED=0 \
   -e EXPTRACK_TEST_URL=http://app:8080 \
   -e "EXPTRACK_TEST_DATABASE_URL=postgresql://$EXPTRACK_DATABASE_USERNAME:$EXPTRACK_DATABASE_PASSWORD@postgres:5432/$EXPTRACK_DATABASE_NAME?sslmode=disable" \
-  "$(<"$tmp/go-test-image")" sh -ec 'test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...'
+  "$(<"$tmp/go-test-image")" go test -tags=integration -count=1 ./...
 
 reporter=()
 if [[ -n "${PLAYWRIGHT_JSON_OUTPUT_FILE:-}" ]]; then

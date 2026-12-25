@@ -1,3 +1,5 @@
 .idea/
 .vscode
 /dist/
+/backend/go/cmd/exptrack/web/
+/backend/go/exptrack

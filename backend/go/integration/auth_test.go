@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration
 
 import (
@@ -30,7 +32,7 @@ const (
 func TestBrowserAuth(t *testing.T) {
 	baseURL := os.Getenv("EXPTRACK_TEST_URL")
 	if baseURL == "" {
-		t.Skip("set EXPTRACK_TEST_URL to run against a Go preview")
+		t.Fatal("set EXPTRACK_TEST_URL to run against a Go preview")
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 	base, err := url.Parse(baseURL)
