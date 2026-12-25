@@ -43,3 +43,24 @@ docker compose -f compose.yaml -f compose.debug.yaml up --watch
 ```
 
 Open http://localhost:5173 for the Svelte dev server. The Go API is at http://localhost:8080. PostgreSQL is reachable at `127.0.0.1:5432`.
+
+## Verify the app
+
+Install Node 24, Docker Compose, and `curl`. Set up the frontend tests once:
+
+```sh
+npm --prefix frontend ci
+(cd frontend && npx playwright install chromium)
+```
+
+On Linux, use `npx playwright install --with-deps chromium` if Chromium needs system libraries.
+
+Run the same live Go checks as CI from the repository root:
+
+```sh
+bash scripts/verify.sh
+```
+
+The runner checks the packaged app, runs the Go tests, and runs the Chromium contract against disposable PostgreSQL. It prints stack logs on failure and removes its own containers and data.
+
+For focused frontend checks, run `npm --prefix frontend test` or `npm --prefix frontend run test:browser`. The browser suite uses mock API responses and does not need Docker.
