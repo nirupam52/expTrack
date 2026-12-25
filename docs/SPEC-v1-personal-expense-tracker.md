@@ -43,12 +43,13 @@ Deliver a mobile-friendly personal expense tracker. Visitors can create an accou
 - Derive the current user exclusively from the authenticated session. No request may select an expense or other owner by client-supplied owner ID.
 - Model expenses as user-owned records containing title, a positive exact amount stored as integer minor units, category, date, recorded currency, and optional short note. The owner is immutable. Validate entered currency precision and never silently round an amount.
 - Define a fixed backend category taxonomy: Dining, Education, Entertainment, Fuel, Gifts & Donations, Groceries, Healthcare, Housing, Insurance, Other, Personal Care, Shopping, Subscriptions, Transportation, Travel, and Utilities.
-- Store the user's default currency separately from each expense. A setting change supplies the currency for future entries only; it never rewrites historical records.
+- Store the user's default currency separately from each expense. The browser form captures the default when a new draft opens and sends that code on save. A setting change affects later drafts, not open drafts or saved expenses.
+- On create, the REST API accepts a supported currency code or uses the user's current default when the request omits the code. Edits use the expense's recorded currency for the amount and leave that currency unchanged.
 - Store an immutable creation timestamp for each account.
 - Provide a profile button in the header that opens Account settings and sign out. Account settings opens a separate authenticated Account page. It shows account information, separately saves the default currency, and handles password change.
 - Validate new passwords with a minimum length of 15 characters and a maximum of 64 characters, accept Unicode, and impose neither composition rules nor periodic changes. Keep this validation in one focused module. Common-password and breach blocklist validation is deferred.
 - Require the current password and a matching new-password confirmation before changing a password. Invalidate all active sessions after success and take the user to sign in with a success message.
-- Provide fixed category retrieval and personal expense CRUD, focused list retrieval with text, date-range, and category filters, and a current-month dashboard summary.
+- Provide fixed category retrieval and personal expense CRUD, focused list retrieval with text, date-range, category, and recorded-currency filters, and a current-month dashboard summary.
 - Treat the REST API as the single primary test seam: the browser client consumes it, and backend HTTP tests validate authentication, ownership, validation, mutations, filtering, and dashboard responses through it.
 - Maintain responsive, mobile-first interactions with small payloads, pagination for expense lists, owner-scoped queries, and database indexes supporting owner, date, category, title, and note retrieval.
 
@@ -61,14 +62,14 @@ Deliver a mobile-friendly personal expense tracker. Visitors can create an accou
 - Cover fixed category retrieval.
 - Cover expense create/edit/permanent delete behavior, including the UI confirmation before deletion where browser-level tests exist.
 - Cover filtering and search via the list endpoint, plus current-month totals, category breakdown, and recent expenses via the dashboard endpoint.
-- Use the existing HTTP health-endpoint test as the test-style precedent; add focused endpoint tests rather than a framework of unit-test doubles.
+- Check the live `GET /healthz` endpoint for HTTP 204 when the database is reachable.
 - Cover Account page retrieval, default-currency updates, display of the account creation date, and sign out from the Account page.
 - Cover password change: current-password rejection, matching confirmation, 15–64-character Unicode validation, changed-password sign-in, old-password rejection, and invalidation of every active session.
 
 ## Out of Scope
 
 - Groups, participants, expense splitting, settlements, and any shared-expense visibility.
-- Multi-currency expense entry, exchange rates, conversion, and converted reporting.
+- A currency picker in the browser expense form, exchange rates, conversion, and converted reporting.
 - Budgets, forecasts, recurring expenses, reports, saved searches, tags, receipts, and custom query builders.
 - Invitations, account approval, email verification, social sign-in, password recovery, MFA, and outbound email.
 - Custom categories, category deletion, soft deletion, restore, audit history, and bulk category reassignment.

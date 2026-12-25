@@ -1,11 +1,13 @@
 package app
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
@@ -27,6 +29,22 @@ var (
 	passwordHashPrefix = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, passwordMemory, passwordTime, passwordThreads)
 	passwordHashBase64 = base64.RawStdEncoding.Strict()
 )
+
+func runPasswordWork(ctx context.Context, slots chan struct{}, work func()) bool {
+	wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-wait.Done():
+		return false
+	}
+	if wait.Err() != nil {
+		return false
+	}
+	work()
+	return true
+}
 
 func validPassword(password string) bool {
 	if len(password) < minPasswordRunes || len(password) > maxPasswordRunes*utf8.UTFMax || !utf8.ValidString(password) {

@@ -136,7 +136,8 @@ func routes(pool *pgxpool.Pool, secure bool, trustedProxies []netip.Prefix, site
 		passwordWork: make(chan struct{}, min(runtime.GOMAXPROCS(0), 4)),
 	}
 	auth.routes(mux)
-	(expenseAPI{pool: pool, sessions: sessions}).routes(mux)
+	expenses := expenseAPI{ledger: ledgerStore{pool: pool}, accounts: &auth.accounts, sessions: sessions}
+	expenses.routes(mux)
 	mux.HandleFunc("GET /api/", http.NotFound)
 	mux.HandleFunc("GET "+healthPath, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
