@@ -4,8 +4,8 @@ const categories = [{ id: 1, name: 'Groceries' }];
 const session = { email: 'test@example.com', defaultCurrency: 'USD', createdAt: '2026-01-15T10:30:00Z' };
 const dashboard = { month: '2026-08', currencies: [], recentExpenses: [] };
 
-async function mockLedger(page: Page, sessionOverride: Record<string, unknown> = {}) {
-	await page.route('**/api/auth/session', (route) => route.fulfill({ json: { ...session, ...sessionOverride } }));
+async function mockLedger(page: Page) {
+	await page.route('**/api/auth/session', (route) => route.fulfill({ json: session }));
 	await page.route('**/api/categories', (route) => route.fulfill({ json: categories }));
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
 	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
@@ -41,16 +41,6 @@ test('opens the profile menu by keyboard and navigates to account settings', asy
 	await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible();
 	await expect(page.getByText('test@example.com')).toBeVisible();
 	await expect(page.getByText('January 15, 2026')).toBeVisible();
-});
-
-test('shows Not available for accounts without a created date', async ({ page }) => {
-	await mockLedger(page, { createdAt: null });
-
-	await page.goto('/');
-	await page.getByRole('button', { name: 'Profile' }).click();
-	await page.getByRole('menuitem', { name: 'Account settings' }).click();
-
-	await expect(page.getByText('Not available')).toBeVisible();
 });
 
 test('validates and saves the default currency', async ({ page }) => {

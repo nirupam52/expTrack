@@ -1,27 +1,11 @@
 services:
   app:
-    image: exptrack-backend-debug
-    build:
-      context: .
-      target: backend-development
-    command:
-      - mvn
-      - spring-boot:run
-      - "-Dspring-boot.run.jvmArguments=-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:5005"
     environment:
       EXPTRACK_SESSION_COOKIE_SECURE: "false"
-    ports:
-      - "127.0.0.1:5005:5005"
-    volumes:
-      - ./backend:/app
-      - maven-cache:/root/.m2
     develop:
       watch:
-        - action: sync+restart
-          path: ./backend/src
-          target: /app/src
         - action: rebuild
-          path: ./backend/pom.xml
+          path: ./backend/go
 
   postgres:
     ports:
@@ -44,4 +28,3 @@ services:
 
 volumes:
   frontend-node-modules:
-  maven-cache:
