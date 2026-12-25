@@ -10,7 +10,7 @@ func TestValidCurrency(t *testing.T) {
 		code string
 		want bool
 	}{
-		{"USD", true}, {"JPY", true}, {"BHD", true}, {"IRR", true}, {"UYW", true},
+		{"USD", true}, {"JPY", true}, {"BHD", true}, {"IRR", true}, {"UYW", true}, {"HRK", true}, {"PTE", true},
 		{"XAU", false}, {"XTS", false}, {"XXX", false}, {"ZZZ", false}, {"usd", false},
 	} {
 		if got := validCurrency(tt.code); got != tt.want {
@@ -32,6 +32,8 @@ func TestParseAmountMinor(t *testing.T) {
 		{"four fraction digits", "12.3456", "CLF", 123456},
 		{"four fraction digits for UYW", "0.0001", "UYW", 1},
 		{"ISO scale for IRR", "12.34", "IRR", 1234},
+		{"recorded Croatian kuna", "12.34", "HRK", 1234},
+		{"recorded Portuguese escudo", "12", "PTE", 12},
 		{"pads fraction", "1.2", "CLF", 12000},
 		{"pads whole amount", "1", "USD", 100},
 		{"smallest unit", "0.0001", "CLF", 1},
@@ -61,7 +63,7 @@ func TestParseAmountMinorRejectsInvalidInput(t *testing.T) {
 		{"unknown currency takes precedence", "abc", "ZZZ", errInvalidCurrency},
 		{"lowercase currency", "1", "usd", errInvalidCurrency},
 		{"no minor unit defined", "1", "XAU", errInvalidCurrency},
-		{"withdrawn currency", "1", "PTE", errInvalidCurrency},
+		{"excess precision for recorded Portuguese escudo", "1.01", "PTE", errInvalidAmount},
 		{"zero", "0.000", "USD", errInvalidAmount},
 		{"negative", "-1", "USD", errInvalidAmount},
 		{"too precise for whole units", "1.01", "JPY", errInvalidAmount},

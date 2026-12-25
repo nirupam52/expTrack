@@ -11,7 +11,7 @@ services:
       timeout: 5s
       retries: 10
     volumes:
-      - go-postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql/data
 
   app:
     build:
@@ -44,4 +44,4 @@ services:
       - "127.0.0.1:${EXPTRACK_HTTP_PORT:-8080}:8080"
 
 volumes:
-  go-postgres-data:
+  postgres-data:

@@ -3,7 +3,7 @@ CREATE TABLE users (
     email TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     default_currency TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at TIMESTAMPTZ DEFAULT now()
 );
 
 CREATE UNIQUE INDEX uq_users_email_lower ON users (lower(email));

@@ -26,6 +26,15 @@ test('load() sets session.current from a successful response', async () => {
 	expect(session.current).toEqual(sampleSession);
 });
 
+test('load() opens a historical account with no recorded creation date', async () => {
+	const historical = { ...sampleSession, email: 'ada!@example.com', createdAt: null };
+	stubFetch((url) => (url === '/api/auth/session' ? jsonResponse(historical) : errorResponse(404)));
+
+	await session.load();
+
+	expect(session.current).toEqual(historical);
+});
+
 test('load() resolves to a signed-out state on 401 without throwing', async () => {
 	stubFetch((url) => (url === '/api/auth/session' ? errorResponse(401) : errorResponse(404)));
 

@@ -16,32 +16,33 @@ func validCurrency(code string) bool {
 	return ok
 }
 
-// currencyFractionDigits uses ISO 4217 List One (SIX, 2026-09-17), excluding
-// codes with no defined minor unit. When updating the list, retain recorded
-// currencies and their scales so stored amounts keep their meaning.
+// currencyFractionDigits uses ISO 4217 List One (SIX, 2026-09-17) and keeps
+// withdrawn currencies accepted by the prior runtime that have a minor unit.
+// Retain their scales so existing amounts and default currencies still work.
 func currencyFractionDigits(code string) (int, bool) {
 	switch code {
-	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF",
-		"UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
+	case "ADP", "BEF", "BIF", "BYB", "BYR", "CLP", "DJF", "ESP", "GNF", "GRD", "ISK", "ITL",
+		"JPY", "KMF", "KRW", "LUF", "MGF", "PTE", "PYG", "ROL", "RWF", "TPE", "TRL", "UGX",
+		"UYI", "VND", "VUV", "XAF", "XOF", "XPF":
 		return 0, true
 	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
 		return 3, true
 	case "CLF", "UYW":
 		return 4, true
-	case "AED", "AFN", "ALL", "AMD", "AOA", "ARS", "AUD", "AWG", "AZN",
-		"BAM", "BBD", "BDT", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
-		"CAD", "CDF", "CHE", "CHF", "CHW", "CNY", "COP", "COU", "CRC", "CUP", "CVE", "CZK",
-		"DKK", "DOP", "DZD", "EGP", "ERN", "ETB", "EUR", "FJD", "FKP",
-		"GBP", "GEL", "GHS", "GIP", "GMD", "GTQ", "GYD", "HKD", "HNL", "HTG", "HUF",
-		"IDR", "ILS", "INR", "IRR", "JMD", "KES", "KGS", "KHR", "KPW", "KYD", "KZT",
-		"LAK", "LBP", "LKR", "LRD", "LSL",
-		"MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZN",
-		"NAD", "NGN", "NIO", "NOK", "NPR", "NZD", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN",
-		"QAR", "RON", "RSD", "RUB",
-		"SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP", "STN", "SVC", "SYP", "SZL",
-		"THB", "TJS", "TMT", "TOP", "TRY", "TTD", "TWD", "TZS",
-		"UAH", "USD", "USN", "UYU", "UZS", "VED", "VES", "WST", "XAD", "XCD", "XCG",
-		"YER", "ZAR", "ZMW", "ZWG":
+	case "AED", "AFA", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "ATS", "AUD", "AWG", "AYM", "AZM", "AZN",
+		"BAM", "BBD", "BDT", "BGL", "BGN", "BMD", "BND", "BOB", "BOV", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD",
+		"CAD", "CDF", "CHE", "CHF", "CHW", "CNY", "COP", "COU", "CRC", "CSD", "CUC", "CUP", "CVE", "CYP", "CZK",
+		"DEM", "DKK", "DOP", "DZD", "EEK", "EGP", "ERN", "ETB", "EUR", "FIM", "FJD", "FKP", "FRF",
+		"GBP", "GEL", "GHC", "GHS", "GIP", "GMD", "GTQ", "GWP", "GYD", "HKD", "HNL", "HRK", "HTG", "HUF",
+		"IDR", "IEP", "ILS", "INR", "IRR", "JMD", "KES", "KGS", "KHR", "KPW", "KYD", "KZT",
+		"LAK", "LBP", "LKR", "LRD", "LSL", "LTL", "LVL",
+		"MAD", "MDL", "MGA", "MKD", "MMK", "MNT", "MOP", "MRO", "MRU", "MTL", "MUR", "MVR", "MWK", "MXN", "MXV", "MYR", "MZM", "MZN",
+		"NAD", "NGN", "NIO", "NLG", "NOK", "NPR", "NZD", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN",
+		"QAR", "RON", "RSD", "RUB", "RUR",
+		"SAR", "SBD", "SCR", "SDD", "SDG", "SEK", "SGD", "SHP", "SIT", "SKK", "SLE", "SLL", "SOS", "SRD", "SRG", "SSP", "STD", "STN", "SVC", "SYP", "SZL",
+		"THB", "TJS", "TMM", "TMT", "TOP", "TRY", "TTD", "TWD", "TZS",
+		"UAH", "USD", "USN", "USS", "UYU", "UZS", "VEB", "VED", "VEF", "VES", "WST", "XAD", "XCD", "XCG",
+		"YER", "YUM", "ZAR", "ZMK", "ZMW", "ZWD", "ZWG", "ZWL", "ZWN", "ZWR":
 		return 2, true
 	default:
 		return 0, false

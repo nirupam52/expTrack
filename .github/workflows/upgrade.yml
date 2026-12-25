@@ -1,0 +1,41 @@
+name: Data continuity
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, 'migration/go-*']
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+concurrency:
+  group: upgrade-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  java-to-go:
+    name: Java to Go PostgreSQL upgrade
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install browser test dependencies
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Verify existing accounts and expenses survive the upgrade
+        run: bash scripts/verify-upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: upgrade-browser-traces
+          path: frontend/test-results/upgrade
+          if-no-files-found: ignore

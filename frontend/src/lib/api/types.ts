@@ -11,7 +11,7 @@ export const categorySchema = z.object({
 export const categoriesSchema = z.array(categorySchema);
 
 export const sessionSchema = z.object({
-	email: z.string().email(),
+	email: z.string().min(1),
 	defaultCurrency: currencySchema,
 	createdAt: z.iso.datetime({ offset: true }).nullable()
 });
