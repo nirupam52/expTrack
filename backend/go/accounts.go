@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,9 +17,8 @@ var (
 	errAccountNotFound    = errors.New("account not found")
 )
 
-// Keep the practical address format in sync with Zod's default email validator
-// used by the browser's session schema. The checks for leading and repeated
-// dots are separate because Go's regexp engine does not support lookaround.
+// Check new addresses with a practical email format. Leading and repeated
+// dots are checked separately because Go regular expressions lack lookaround.
 var practicalEmail = regexp.MustCompile(`^[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$`)
 
 func canonicalEmail(email string) string {
@@ -39,9 +39,9 @@ type credentials struct {
 }
 
 type accountSession struct {
-	Email           string    `json:"email"`
-	DefaultCurrency string    `json:"defaultCurrency"`
-	CreatedAt       time.Time `json:"createdAt"`
+	Email           string     `json:"email"`
+	DefaultCurrency string     `json:"defaultCurrency"`
+	CreatedAt       *time.Time `json:"createdAt"`
 }
 
 func (a *accounts) register(ctx context.Context, email, hash, currency string) error {
@@ -52,9 +52,12 @@ func (a *accounts) register(ctx context.Context, email, hash, currency string) e
 }
 
 func (a *accounts) credentials(ctx context.Context, email string) (credentials, error) {
-	// An invalid address canonicalizes to an empty value, which cannot match.
+	// Historical accounts need not match today's registration rules.
+	if email == "" || strings.IndexByte(email, 0) >= 0 || !utf8.ValidString(email) {
+		return credentials{}, nil
+	}
 	var account credentials
-	err := a.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE lower(email) = $1`, canonicalEmail(email)).
+	err := a.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE lower(email) = lower($1)`, email).
 		Scan(&account.ID, &account.Hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credentials{}, nil
@@ -88,7 +91,10 @@ func scanAccountSession(row pgx.Row) (accountSession, error) {
 	if err != nil {
 		return accountSession{}, accountLookupError(err)
 	}
-	session.CreatedAt = session.CreatedAt.UTC()
+	if session.CreatedAt != nil {
+		utc := session.CreatedAt.UTC()
+		session.CreatedAt = &utc
+	}
 	return session, nil
 }
 

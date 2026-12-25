@@ -96,14 +96,21 @@ func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 	password := r.PostForm.Get("password")
 	var matches bool
-	if !api.runPasswordWork(w, r, func() { matches = verifyPassword(account.Hash, password) }) {
+	var replacement string
+	if !api.runPasswordWork(w, r, func() {
+		var upgrade bool
+		matches, upgrade = verifyPassword(account.Hash, password)
+		if upgrade {
+			replacement = hashPassword(password)
+		}
+	}) {
 		return
 	}
 	if !matches {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	signedIn, err := api.signIn(w, r, account)
+	signedIn, err := api.signIn(w, r, account, replacement)
 	switch {
 	case errors.Is(err, errInvalidCredentials):
 		w.WriteHeader(http.StatusUnauthorized)
@@ -116,11 +123,18 @@ func (api authAPI) login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (api authAPI) signIn(w http.ResponseWriter, r *http.Request, account credentials) (bool, error) {
+func (api authAPI) signIn(w http.ResponseWriter, r *http.Request, account credentials, replacement string) (bool, error) {
 	lock := api.sessions.credentialLock(account.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := api.accounts.currentCredentials(r.Context(), account); err != nil {
+	var err error
+	if replacement != "" {
+		// Upgrade the hash only if it is still the one verified by login.
+		_, err = api.accounts.replacePassword(r.Context(), account.ID, account.Hash, replacement)
+	} else {
+		err = api.accounts.currentCredentials(r.Context(), account)
+	}
+	if err != nil {
 		return false, err
 	}
 	return api.sessions.signIn(w, r, account.ID), nil
@@ -171,7 +185,7 @@ func (api authAPI) changePassword(w http.ResponseWriter, r *http.Request, userID
 	}
 	var replacement string
 	if !api.runPasswordWork(w, r, func() {
-		if verifyPassword(hash, input.CurrentPassword) {
+		if matches, _ := verifyPassword(hash, input.CurrentPassword); matches {
 			replacement = hashPassword(input.NewPassword)
 		}
 	}) {

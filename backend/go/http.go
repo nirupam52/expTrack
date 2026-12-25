@@ -86,11 +86,14 @@ func apiFailure(w http.ResponseWriter, operation string, err error) {
 func errorKind(err error) string {
 	var postgres *pgconn.PgError
 	var version schemaVersionError
+	var shape schemaShapeError
 	switch {
 	case errors.As(err, &postgres):
 		return "PostgreSQL SQLSTATE " + postgres.Code
 	case errors.As(err, &version):
 		return version.Error()
+	case errors.As(err, &shape):
+		return shape.Error()
 	case errors.Is(err, context.Canceled):
 		return "request canceled"
 	case errors.Is(err, context.DeadlineExceeded):
