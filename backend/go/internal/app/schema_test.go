@@ -1,4 +1,6 @@
-package main
+//go:build integration
+
+package app
 
 import (
 	"context"
@@ -17,7 +19,7 @@ import (
 func TestPrepareSchema(t *testing.T) {
 	dsn := os.Getenv("EXPTRACK_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("set EXPTRACK_TEST_DATABASE_URL to a disposable PostgreSQL database")
+		t.Fatal("set EXPTRACK_TEST_DATABASE_URL to a disposable PostgreSQL database")
 	}
 
 	t.Run("restarts without changing account data and rejects an unsupported version", func(t *testing.T) {

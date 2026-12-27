@@ -1,3 +1,5 @@
+//go:build integration
+
 package integration
 
 import (
@@ -27,7 +29,7 @@ const (
 func TestBrowserExpenses(t *testing.T) {
 	baseURL := strings.TrimRight(os.Getenv("EXPTRACK_TEST_URL"), "/")
 	if baseURL == "" {
-		t.Skip("set EXPTRACK_TEST_URL to run against a Go preview")
+		t.Fatal("set EXPTRACK_TEST_URL to run against a Go preview")
 	}
 	api := authClient{baseURL: baseURL}
 	suffix := strings.ToLower(rand.Text()) + "@example.com"

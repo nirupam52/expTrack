@@ -1,8 +1,7 @@
-package main
+package app
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,11 +10,9 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,25 +23,8 @@ const (
 	healthPath = "/healthz"
 )
 
-//go:embed all:web
-var assets embed.FS
-
-func main() {
-	var err error
-	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
-		err = healthcheck()
-	} else {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err = run(ctx)
-		stop()
-	}
-	if err != nil {
-		slog.Error("exptrack", "error", err)
-		os.Exit(1)
-	}
-}
-
-func healthcheck() error {
+// Healthcheck probes the local app's readiness endpoint.
+func Healthcheck() error {
 	client := http.Client{Timeout: 2 * time.Second}
 	res, err := client.Get("http://127.0.0.1" + listenAddr + healthPath)
 	if err != nil {
@@ -57,7 +37,8 @@ func healthcheck() error {
 	return nil
 }
 
-func run(ctx context.Context) error {
+// Run serves the application and the frontend files until ctx is canceled.
+func Run(ctx context.Context, site fs.FS) error {
 	dsn := os.Getenv("EXPTRACK_GO_DATABASE_URL")
 	if dsn == "" && os.Getenv("PGHOST") == "" {
 		return errors.New("set EXPTRACK_GO_DATABASE_URL or PostgreSQL connection environment variables including PGHOST")
@@ -92,7 +73,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	server := &http.Server{
-		Handler:           routes(pool, secure, trustedProxies),
+		Handler:           routes(pool, secure, trustedProxies, site),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -147,9 +128,7 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener) erro
 	}
 }
 
-func routes(pool *pgxpool.Pool, secure bool, trustedProxies []netip.Prefix) http.Handler {
-	// The embed directive requires the web directory at build time.
-	site, _ := fs.Sub(assets, "web")
+func routes(pool *pgxpool.Pool, secure bool, trustedProxies []netip.Prefix, site fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	sessions := newSessions(secure)
 	auth := authAPI{

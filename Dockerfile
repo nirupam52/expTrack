@@ -14,8 +14,8 @@ WORKDIR /src
 COPY backend/go/go.mod backend/go/go.sum ./
 RUN go mod download
 COPY backend/go/ ./
-COPY --from=frontend-build /app/build ./web
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -o /exptrack .
+COPY --from=frontend-build /app/build ./cmd/exptrack/web
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -tags=embedweb -trimpath -o /exptrack ./cmd/exptrack
 
 FROM scratch AS go-binary
 COPY --from=go-build /exptrack /exptrack
