@@ -11,6 +11,7 @@ const sampleExpense: Expense = {
 	categoryId: 3,
 	date: '2024-01-05',
 	currency: 'USD',
+	fractionDigits: 2,
 	note: null
 };
 
@@ -21,7 +22,7 @@ const sampleCategories: Category[] = [
 
 const sampleDashboard: Dashboard = {
 	month: '2024-01',
-	currencies: [{ currency: 'USD', totalMinor: '450', categories: [{ categoryId: 3, amountMinor: '450' }] }],
+	currencies: [{ currency: 'USD', fractionDigits: 2, totalMinor: '450', categories: [{ categoryId: 3, amountMinor: '450' }] }],
 	recentExpenses: [sampleExpense]
 };
 
@@ -70,6 +71,15 @@ test('dashboard() fetches the current summary', async () => {
 	const result = await ledger.dashboard();
 
 	expect(result).toEqual(sampleDashboard);
+});
+
+test.each([
+	{ record: 'currency total', override: { currencies: [{ ...sampleDashboard.currencies[0], fractionDigits: undefined }] } },
+	{ record: 'recent expense', override: { recentExpenses: [{ ...sampleExpense, fractionDigits: undefined }] } }
+])('dashboard() rejects a $record without currency precision', async ({ override }) => {
+	stubFetch((url) => (url === '/api/expenses/dashboard' ? jsonResponse({ ...sampleDashboard, ...override }) : errorResponse(404)));
+
+	await expect(ledger.dashboard()).rejects.toThrow();
 });
 
 test('add() posts the draft and returns the parsed expense', async () => {

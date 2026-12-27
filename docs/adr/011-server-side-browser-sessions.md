@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-The product is a browser-based application with a Spring Boot backend. It needs straightforward authentication without JWT issuance or refresh handling.
+The product is a browser-based application with a Go backend. It needs straightforward authentication without JWT issuance or refresh handling.
 
 ## Decision
 

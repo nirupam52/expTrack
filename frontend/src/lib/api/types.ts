@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 const currencySchema = z.string().regex(/^[A-Z]{3}$/);
+const fractionDigitsSchema = z.number().int().min(0).max(4);
 
 export const categorySchema = z.object({
 	id: z.number().int().positive(),
@@ -9,9 +10,9 @@ export const categorySchema = z.object({
 export const categoriesSchema = z.array(categorySchema);
 
 export const sessionSchema = z.object({
-	email: z.string().email(),
+	email: z.email().max(254),
 	defaultCurrency: currencySchema,
-	createdAt: z.iso.datetime({ offset: true }).nullable()
+	createdAt: z.iso.datetime({ offset: true })
 });
 
 export const expenseSchema = z.object({
@@ -21,6 +22,7 @@ export const expenseSchema = z.object({
 	categoryId: z.number().int().positive(),
 	date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 	currency: currencySchema,
+	fractionDigits: fractionDigitsSchema,
 	note: z.string().nullable()
 });
 export const expensePageSchema = z.object({
@@ -33,6 +35,7 @@ export const dashboardCategorySchema = z.object({
 });
 export const dashboardCurrencySchema = z.object({
 	currency: currencySchema,
+	fractionDigits: fractionDigitsSchema,
 	totalMinor: z.string().regex(/^\d+$/),
 	categories: z.array(dashboardCategorySchema)
 });

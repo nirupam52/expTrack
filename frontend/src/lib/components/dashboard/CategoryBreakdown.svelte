@@ -1,16 +1,18 @@
 <script lang="ts">
+	import type { Dashboard } from '$lib/api/types';
 	import { formatCurrency } from '$lib/utils/format-currency';
 
 	type CategoryRow = { category: { categoryId: number; amountMinor: string }; share: number };
 
-	let { month, monthLabel, currencyLabel, names, shares, onViewCategory }: {
+	let { month, monthLabel, currency, names, shares, onViewCategory }: {
 		month: string;
 		monthLabel: string;
-		currencyLabel: string;
+		currency: Dashboard['currencies'][number];
 		names: Map<number, string>;
 		shares: CategoryRow[];
 		onViewCategory: (categoryId: number, month: string, currency: string) => void;
 	} = $props();
+	let currencyLabel = $derived(currency.currency);
 </script>
 
 <section class="breakdown" aria-labelledby="breakdown-title">
@@ -20,7 +22,7 @@
 	</div>
 	<ul class="category-list">
 		{#each shares as item (item.category.categoryId)}
-			<li><button aria-label={`View ${names.get(item.category.categoryId) ?? 'Unknown category'} expenses for ${monthLabel} in ${currencyLabel}`} onclick={() => onViewCategory(item.category.categoryId, month, currencyLabel)}><span>{names.get(item.category.categoryId) ?? 'Unknown category'} <b aria-hidden="true">&gt;</b></span><strong>{formatCurrency({ amountMinor: item.category.amountMinor, currency: currencyLabel })}</strong><em>{item.share}%</em></button></li>
+			<li><button aria-label={`View ${names.get(item.category.categoryId) ?? 'Unknown category'} expenses for ${monthLabel} in ${currencyLabel}`} onclick={() => onViewCategory(item.category.categoryId, month, currencyLabel)}><span>{names.get(item.category.categoryId) ?? 'Unknown category'} <b aria-hidden="true">&gt;</b></span><strong>{formatCurrency({ amountMinor: item.category.amountMinor, currency: currencyLabel, fractionDigits: currency.fractionDigits })}</strong><em>{item.share}%</em></button></li>
 		{/each}
 	</ul>
 </section>

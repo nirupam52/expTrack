@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { AccountPasswords } from '$lib/api/types';
-	import { session } from '$lib/state/session.svelte';
+	import type { AccountPasswords, Session } from '$lib/api/types';
 
 	let {
+		account,
 		savingCurrency,
 		savingPassword,
 		currencyError,
@@ -11,6 +11,7 @@
 		onSaveCurrency,
 		onChangePassword
 	}: {
+		account: Session;
 		savingCurrency: boolean;
 		savingPassword: boolean;
 		currencyError: string;
@@ -19,8 +20,6 @@
 		onSaveCurrency: (currency: string) => Promise<boolean>;
 		onChangePassword: (passwords: AccountPasswords) => Promise<boolean>;
 	} = $props();
-
-	let account = $derived(session.current);
 
 	let currencyInput = $state('');
 	let currencyInitialized = false;
@@ -33,11 +32,11 @@
 
 	$effect.pre(() => {
 		if (currencyInitialized) return;
-		currencyInput = account?.defaultCurrency ?? '';
+		currencyInput = account.defaultCurrency;
 		currencyInitialized = true;
 	});
 
-	let currencyChanged = $derived(currencyInput.trim().toUpperCase() !== account?.defaultCurrency);
+	let currencyChanged = $derived(currencyInput.trim().toUpperCase() !== account.defaultCurrency);
 	let passwordTyped = $derived(currentPassword !== '' || newPassword !== '' || newPasswordConfirmation !== '');
 	let currencyMessage = $derived(currencyError || currencyFieldError);
 	let passwordMessage = $derived(passwordError || passwordFieldError);
@@ -87,19 +86,16 @@
 		void onChangePassword({ currentPassword, newPassword, newPasswordConfirmation });
 	}
 
-	function createdLabel() {
-		if (!account?.createdAt) return 'Not available';
-		return new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
-			.format(new Date(account.createdAt));
-	}
+	let createdLabel = $derived(new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+		.format(new Date(account.createdAt)));
 </script>
 
 <section class="account" aria-labelledby="account-title">
 	<p class="eyebrow">Your account</p>
 	<h1 id="account-title">Account settings</h1>
 	<dl class="account-facts">
-		<div><dt>Email</dt><dd>{account?.email}</dd></div>
-		<div><dt>Created</dt><dd>{createdLabel()}</dd></div>
+		<div><dt>Email</dt><dd>{account.email}</dd></div>
+		<div><dt>Created</dt><dd>{createdLabel}</dd></div>
 	</dl>
 	<form class="form-stack" novalidate onsubmit={submitCurrency}>
 		<h2>Default currency</h2>

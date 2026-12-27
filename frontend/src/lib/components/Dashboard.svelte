@@ -63,8 +63,8 @@
 		<div class={currency ? 'dashboard-overview' : 'dashboard-content'}>
 			{#if currency}
 				<div class="dashboard-summary">
-					<MonthTotal categoryCount={currency.categories.length} currencyLabel={currency.currency} total={currency.totalMinor} />
-					<CategoryBreakdown currencyLabel={currency.currency} month={month} monthLabel={monthName(month)} names={categoryNames} shares={selectedCategoryShares} onViewCategory={onViewCategory} />
+					<MonthTotal {currency} />
+					<CategoryBreakdown {currency} month={month} monthLabel={monthName(month)} names={categoryNames} shares={selectedCategoryShares} onViewCategory={onViewCategory} />
 				</div>
 			{:else if dashboard.recentExpenses.length === 0}
 				<section class="dashboard-empty" aria-labelledby="empty-dashboard-title"><p class="dashboard-eyebrow">Ready when you are</p><h2 id="empty-dashboard-title">Start adding expenses to see insights here.</h2><button class="primary" onclick={onAddExpense}>Add an expense</button></section>

@@ -26,6 +26,16 @@ test('load() sets session.current from a successful response', async () => {
 	expect(session.current).toEqual(sampleSession);
 });
 
+test.each([
+	{ field: 'email', override: { email: 'ada!@example.com' } },
+	{ field: 'creation date', override: { createdAt: null } }
+])('load() rejects a session with an invalid $field', async ({ override }) => {
+	stubFetch((url) => (url === '/api/auth/session' ? jsonResponse({ ...sampleSession, ...override }) : errorResponse(404)));
+
+	await expect(session.load()).rejects.toThrow();
+	expect(session.current).toBeNull();
+});
+
 test('load() resolves to a signed-out state on 401 without throwing', async () => {
 	stubFetch((url) => (url === '/api/auth/session' ? errorResponse(401) : errorResponse(404)));
 
