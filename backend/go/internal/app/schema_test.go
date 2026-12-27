@@ -34,7 +34,7 @@ func TestPrepareSchema(t *testing.T) {
 		if err := store.register(ctx, email, "hash", "JPY"); err != nil {
 			t.Fatal(err)
 		}
-		creds, err := store.credentials(ctx, "FRESH@example.com")
+		creds, err := store.lookupCredentials(ctx, email)
 		if err != nil || creds.ID == 0 || creds.Hash != "hash" {
 			t.Fatalf("registered credentials = %+v, %v", creds, err)
 		}

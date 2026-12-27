@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,18 +13,6 @@ var (
 	errInvalidCredentials = errors.New("invalid credentials")
 	errAccountNotFound    = errors.New("account not found")
 )
-
-// Leading and repeated dots are checked separately because Go regular
-// expressions lack lookaround.
-var practicalEmail = regexp.MustCompile(`^[A-Za-z0-9_'+.-]*[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$`)
-
-func canonicalEmail(email string) string {
-	if len(email) > 254 || strings.HasPrefix(email, ".") || strings.Contains(email, "..") ||
-		!practicalEmail.MatchString(email) {
-		return ""
-	}
-	return strings.ToLower(email)
-}
 
 type accounts struct {
 	pool *pgxpool.Pool
@@ -50,10 +36,9 @@ func (a *accounts) register(ctx context.Context, email, hash, currency string) e
 	return err
 }
 
-func (a *accounts) credentials(ctx context.Context, email string) (credentials, error) {
-	// An invalid address canonicalizes to an empty value, which cannot match.
+func (a *accounts) lookupCredentials(ctx context.Context, email string) (credentials, error) {
 	var account credentials
-	err := a.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE lower(email) = $1`, canonicalEmail(email)).
+	err := a.pool.QueryRow(ctx, `SELECT id, password_hash FROM users WHERE lower(email) = $1`, email).
 		Scan(&account.ID, &account.Hash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credentials{}, nil
@@ -61,7 +46,7 @@ func (a *accounts) credentials(ctx context.Context, email string) (credentials, 
 	return account, err
 }
 
-func (a *accounts) currentCredentials(ctx context.Context, account credentials) error {
+func (a *accounts) recheckCredentials(ctx context.Context, account credentials) error {
 	// Wait for a password update whose COMMIT result may have been lost before
 	// deciding whether the hash verified by login is still current.
 	var id int64
@@ -97,9 +82,9 @@ func (a *accounts) passwordHash(ctx context.Context, userID int64) (string, erro
 	return hash, accountLookupError(err)
 }
 
-func accountCurrency(ctx context.Context, pool *pgxpool.Pool, userID int64) (string, error) {
+func (a *accounts) defaultCurrency(ctx context.Context, userID int64) (string, error) {
 	var currency string
-	err := pool.QueryRow(ctx, `SELECT default_currency FROM users WHERE id = $1`, userID).Scan(&currency)
+	err := a.pool.QueryRow(ctx, `SELECT default_currency FROM users WHERE id = $1`, userID).Scan(&currency)
 	return currency, accountLookupError(err)
 }
 

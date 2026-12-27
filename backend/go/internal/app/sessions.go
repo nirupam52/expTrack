@@ -26,11 +26,18 @@ type browserSession struct {
 	node      *list.Element
 }
 
-type sessions struct {
-	// Serialize credential rechecks and session issuance with password updates
-	// and revocation, without holding mu across database or Argon2 work.
-	credentials [64]sync.Mutex
+type sessionProof struct {
+	id        string
+	csrfToken string
+}
 
+// The zero value leaves the browser's cookie unchanged.
+type sessionCookie struct {
+	id    string
+	clear bool
+}
+
+type sessions struct {
 	mu        sync.Mutex
 	byID      map[string]*browserSession
 	byUser    map[int64]map[*browserSession]struct{}
@@ -58,7 +65,7 @@ func (s *sessions) csrf(w http.ResponseWriter, r *http.Request) string {
 	}
 	id, token := s.create(0, now)
 	s.mu.Unlock()
-	s.setCookie(w, id, 0)
+	s.writeCookie(w, sessionCookie{id: id})
 	return token
 }
 
@@ -66,7 +73,7 @@ func (s *sessions) acceptsCSRF(r *http.Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	session := s.withCSRF(r, now)
+	session := s.withCSRF(requestSessionProof(r), now)
 	if session == nil {
 		return false
 	}
@@ -74,24 +81,21 @@ func (s *sessions) acceptsCSRF(r *http.Request) bool {
 	return true
 }
 
-func (s *sessions) signIn(w http.ResponseWriter, r *http.Request, userID int64) bool {
+func (s *sessions) rotate(proof sessionProof, userID int64) (sessionCookie, bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	now := s.now()
-	previous := s.withCSRF(r, now)
+	previous := s.withCSRF(proof, now)
 	if previous == nil {
-		s.mu.Unlock()
-		return false
+		return sessionCookie{}, false
 	}
 	// Revalidate and replace under the same lock so only one request can rotate this ID.
 	s.remove(previous)
 	id, _ := s.create(userID, now)
-	s.mu.Unlock()
-	s.setCookie(w, id, 0)
-	return true
+	return sessionCookie{id: id}, true
 }
 
-func (s *sessions) userID(r *http.Request) int64 {
-	id := sessionID(r)
+func (s *sessions) userID(id string) int64 {
 	if id == "" {
 		return 0
 	}
@@ -106,33 +110,30 @@ func (s *sessions) userID(r *http.Request) int64 {
 	return session.userID
 }
 
-func (s *sessions) signOut(w http.ResponseWriter, r *http.Request) {
-	if id := sessionID(r); id != "" {
+func (s *sessions) signOut(id string) sessionCookie {
+	if id != "" {
 		s.mu.Lock()
 		if session := s.byID[id]; session != nil {
 			s.remove(session)
 		}
 		s.mu.Unlock()
 	}
-	s.setCookie(w, "", -1)
+	return sessionCookie{clear: true}
 }
 
-func (s *sessions) credentialLock(userID int64) *sync.Mutex {
-	return &s.credentials[uint64(userID)%uint64(len(s.credentials))]
-}
-
-func (s *sessions) revokeAccount(userID int64) {
+func (s *sessions) revokeAccount(userID int64) sessionCookie {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for session := range s.byUser[userID] {
 		s.remove(session)
 	}
+	return sessionCookie{clear: true}
 }
 
 // Session index and expiry lists are always accessed under s.mu.
-func (s *sessions) withCSRF(r *http.Request, now time.Time) *browserSession {
-	session := s.active(sessionID(r), now)
-	if session != nil && subtle.ConstantTimeCompare([]byte(session.token), []byte(r.Header.Get("X-CSRF-TOKEN"))) == 1 {
+func (s *sessions) withCSRF(proof sessionProof, now time.Time) *browserSession {
+	session := s.active(proof.id, now)
+	if session != nil && subtle.ConstantTimeCompare([]byte(session.token), []byte(proof.csrfToken)) == 1 {
 		return session
 	}
 	return nil
@@ -209,16 +210,27 @@ func (s *sessions) prune(expiry *list.List, now time.Time) {
 	}
 }
 
-func (s *sessions) setCookie(w http.ResponseWriter, id string, maxAge int) {
+func (s *sessions) writeCookie(w http.ResponseWriter, cookie sessionCookie) {
+	if cookie == (sessionCookie{}) {
+		return
+	}
+	maxAge := 0
+	if cookie.clear {
+		maxAge = -1
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
-		Value:    id,
+		Value:    cookie.id,
 		Path:     "/",
 		MaxAge:   maxAge,
 		Secure:   s.secure,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+func requestSessionProof(r *http.Request) sessionProof {
+	return sessionProof{id: sessionID(r), csrfToken: r.Header.Get("X-CSRF-TOKEN")}
 }
 
 func sessionID(r *http.Request) string {

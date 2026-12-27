@@ -1,15 +1,26 @@
 package app
 
 import (
-	"errors"
 	"math"
 	"strings"
 )
 
 var (
-	errInvalidCurrency = errors.New("invalid currency")
-	errInvalidAmount   = errors.New("invalid amount")
+	errInvalidCurrency = validationError{detail: invalidCurrencyDetail}
+	errInvalidAmount   = validationError{detail: "Amount is invalid"}
 )
+
+type unsupportedCurrencyError string
+
+func (unsupportedCurrencyError) Error() string { return "unsupported recorded currency" }
+
+func recordedFractionDigits(code string) (int, error) {
+	digits, ok := currencyFractionDigits(code)
+	if !ok {
+		return 0, unsupportedCurrencyError(code)
+	}
+	return digits, nil
+}
 
 func validCurrency(code string) bool {
 	_, ok := currencyFractionDigits(code)

@@ -46,7 +46,7 @@ Up to five most recent expenses shown on the dashboard, ordered by expense date 
 
 ## Recorded currency
 
-The ISO currency captured with an expense when it is created. It remains the expense's currency when the user's default currency changes or the expense is edited.
+The ISO currency captured with an expense when it is created. The browser draft captures the default currency when the form opens and submits that code even if the default changes before save. An expense keeps its recorded currency when the default changes or when the expense is edited.
 
 ## Permanent deletion
 
@@ -66,7 +66,7 @@ A member of a group explicitly included in one group expense. Participants may v
 
 ## Default currency
 
-The currency selected by a user for new v1 expenses. Changing it does not alter existing expense records.
+The currency selected by a user for new browser drafts. The create API also uses it when the request does not specify a currency. Changing it does not alter open drafts or existing expense records.
 
 ## Profile menu
 
@@ -78,7 +78,7 @@ The signed-in page for viewing account information and changing the default curr
 
 ## Account creation time
 
-The immutable time when an account was created. The Account page shows this value as an account creation date. For accounts created before this value was recorded, it shows “Not available.”
+The immutable time when an account was created. The Account page shows this value as an account creation date.
 
 ## Password change
 

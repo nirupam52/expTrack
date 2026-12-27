@@ -32,6 +32,17 @@ func TestBrowserExpenses(t *testing.T) {
 		t.Fatal("set EXPTRACK_TEST_URL to run against a Go preview")
 	}
 	api := authClient{baseURL: baseURL}
+	t.Run("health", func(t *testing.T) {
+		api.send(t, newHTTPClient(), http.MethodGet, "/healthz", http.StatusNoContent, request{})
+	})
+
+	t.Run("anonymous create with valid CSRF", func(t *testing.T) {
+		browser := newBrowser(t)
+		token, _ := api.csrf(t, browser)
+		draft := ledgerDraft{Title: "Coffee", Amount: "1.00", CategoryID: 1, Date: "2024-01-15", Currency: "USD"}
+		api.send(t, browser, http.MethodPost, expensesPath, http.StatusUnauthorized, draft.request(t, token))
+	})
+
 	suffix := strings.ToLower(rand.Text()) + "@example.com"
 	ownerEmail, otherEmail := "ledger-owner-"+suffix, "ledger-other-"+suffix
 	db := expenseTestDB(t, ownerEmail, otherEmail)
@@ -175,6 +186,34 @@ func TestBrowserExpenses(t *testing.T) {
 			checkDetail(t, "Date is invalid")
 		owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, request{contentType: "application/json", body: `{"title":`, csrf: owner.csrf})
 		owner.send(t, http.MethodDelete, expensesPath+"/not-an-id", http.StatusBadRequest, request{csrf: owner.csrf})
+		owner.history(t, url.Values{"query": {"Invalid"}}).check(t, nil, false)
+	})
+
+	t.Run("required fields and positive amount", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			fields string
+			detail string
+		}{
+			{"missing category", `"date":"2024-01-15","amount":"1.00"`, "Category is invalid"},
+			{"null category", `"categoryId":null,"date":"2024-01-15","amount":"1.00"`, "Category is invalid"},
+			{"empty category", `"categoryId":"","date":"2024-01-15","amount":"1.00"`, "Request body is invalid"},
+			{"missing date", `"categoryId":1,"amount":"1.00"`, "Date is invalid"},
+			{"empty date", `"categoryId":1,"date":"","amount":"1.00"`, "Date is invalid"},
+			{"missing amount", `"categoryId":1,"date":"2024-01-15"`, "Amount is required"},
+			{"empty amount", `"categoryId":1,"date":"2024-01-15","amount":""`, "Amount is required"},
+			{"zero amount", `"categoryId":1,"date":"2024-01-15","amount":"0.00"`, "Amount is invalid"},
+			{"negative amount", `"categoryId":1,"date":"2024-01-15","amount":"-1.00"`, "Amount is invalid"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				input := request{
+					contentType: "application/json",
+					body:        `{"title":"Invalid","currency":"USD",` + tc.fields + `}`,
+					csrf:        owner.csrf,
+				}
+				owner.send(t, http.MethodPost, expensesPath, http.StatusBadRequest, input).checkDetail(t, tc.detail)
+			})
+		}
 		owner.history(t, url.Values{"query": {"Invalid"}}).check(t, nil, false)
 	})
 

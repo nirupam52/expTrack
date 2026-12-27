@@ -1,4 +1,4 @@
-# ADR 004: Use one currency per user in v1
+# ADR 004: Use one default currency per user in v1
 
 ## Status
 
@@ -10,10 +10,12 @@ Users choose a default currency during account creation and can change that sett
 
 ## Decision
 
-Every v1 expense uses its owner's current default currency. Changing the default affects only newly created expenses; historical expenses retain their recorded currency. Individual foreign-currency expenses and conversion are deferred.
+Each user has one default currency. A new browser draft captures that default when the form opens. The form submits the captured code, so a later default change affects new drafts but does not change an open draft. The browser expense form uses the captured code without a currency picker.
+
+The create API accepts an explicit supported currency code and falls back to the account's current default when no code is supplied. Each saved expense keeps its recorded currency. Edits use that currency to interpret the amount.
 
 ## Consequences
 
-- Dashboard totals are exact simple sums of stored amounts.
+- Dashboard totals sum exact amounts separately for each recorded currency.
 - The currency is stored on each expense to preserve historical accuracy.
-- Multi-currency entries, exchange rates, and converted reporting require a future design.
+- Exchange rates, conversion, and converted reporting require a future design.

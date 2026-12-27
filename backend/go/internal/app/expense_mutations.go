@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 type expenseInput struct {
@@ -49,14 +47,14 @@ func (input *expenseInput) normalize() (time.Time, error) {
 	case input.Note != nil && utf16Length(*input.Note) > 500:
 		detail = "Note is too long"
 	case input.Currency != nil && utf16Length(*input.Currency) > 3:
-		detail = "Currency is invalid"
+		detail = invalidCurrencyDetail
 	}
 	if detail != "" {
-		return time.Time{}, errors.New(detail)
+		return time.Time{}, validationError{detail: detail}
 	}
 	date, err := time.Parse(time.DateOnly, strings.TrimSpace(input.Date))
 	if err != nil {
-		return time.Time{}, errors.New("Date is invalid")
+		return time.Time{}, validationError{detail: "Date is invalid"}
 	}
 	input.Title = title
 	if input.Note != nil {
@@ -70,19 +68,22 @@ func (input *expenseInput) normalize() (time.Time, error) {
 	return date, nil
 }
 
-func badExpenseAmount(w http.ResponseWriter, err error) {
-	if errors.Is(err, errInvalidCurrency) {
-		badRequest(w, "Currency is invalid")
-		return
+func (input *expenseInput) values(date time.Time, currency string) (expenseValues, error) {
+	amount, err := parseAmountMinor(input.Amount, currency)
+	if err != nil {
+		return expenseValues{}, err
 	}
-	badRequest(w, "Amount is invalid")
+	return expenseValues{
+		title: input.Title, amountMinor: amount, categoryID: *input.CategoryID,
+		date: date, note: input.Note,
+	}, nil
 }
 
 func expensePathID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 	value := r.PathValue("expenseId")
 	id, err := strconv.ParseInt(value, 10, 32)
 	if err != nil {
-		badRequest(w, "Expense ID is invalid")
+		inputFailure(w, validationError{detail: "Expense ID is invalid"})
 		return 0, false
 	}
 	return int32(id), true
@@ -99,26 +100,18 @@ func (api expenseAPI) create(w http.ResponseWriter, r *http.Request, userID int6
 	if input.Currency != nil {
 		currency = *input.Currency
 	} else {
-		currency, err = accountCurrency(ctx, api.pool, userID)
+		currency, err = api.accounts.defaultCurrency(ctx, userID)
 		if err != nil {
 			accountFailure(w, r, api.sessions, err)
 			return
 		}
 	}
-	amount, err := parseAmountMinor(input.Amount, currency)
+	values, err := input.values(date, currency)
 	if err != nil {
-		badExpenseAmount(w, err)
+		inputFailure(w, err)
 		return
 	}
-	rows, err := api.pool.Query(ctx, `
-		INSERT INTO expenses (user_id, title, amount_minor, category_id, expense_date, currency, note)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING `+expenseColumns, userID, input.Title, amount, *input.CategoryID, date, currency, input.Note)
-	if err != nil {
-		apiFailure(w, "create expense", err)
-		return
-	}
-	created, err := pgx.CollectExactlyOneRow(rows, scanExpense)
+	created, err := api.ledger.create(ctx, userID, values, currency)
 	if err != nil {
 		apiFailure(w, "create expense", err)
 		return
@@ -137,9 +130,8 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, userID int6
 		return
 	}
 	ctx := r.Context()
-	var currency string
-	err = api.pool.QueryRow(ctx, `SELECT currency FROM expenses WHERE id = $1 AND user_id = $2`, id, userID).Scan(&currency)
-	if errors.Is(err, pgx.ErrNoRows) {
+	currency, err := api.ledger.recordedCurrency(ctx, userID, id)
+	if errors.Is(err, errExpenseNotFound) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -147,21 +139,13 @@ func (api expenseAPI) update(w http.ResponseWriter, r *http.Request, userID int6
 		apiFailure(w, "read expense currency", err)
 		return
 	}
-	amount, err := parseAmountMinor(input.Amount, currency)
+	values, err := input.values(date, currency)
 	if err != nil {
-		badExpenseAmount(w, err)
+		inputFailure(w, err)
 		return
 	}
-	rows, err := api.pool.Query(ctx, `
-		UPDATE expenses SET title = $3, amount_minor = $4, category_id = $5, expense_date = $6, note = $7
-		WHERE id = $1 AND user_id = $2
-		RETURNING `+expenseColumns, id, userID, input.Title, amount, *input.CategoryID, date, input.Note)
-	if err != nil {
-		apiFailure(w, "update expense", err)
-		return
-	}
-	updated, err := pgx.CollectExactlyOneRow(rows, scanExpense)
-	if errors.Is(err, pgx.ErrNoRows) {
+	updated, err := api.ledger.update(ctx, userID, id, values)
+	if errors.Is(err, errExpenseNotFound) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -177,13 +161,13 @@ func (api expenseAPI) delete(w http.ResponseWriter, r *http.Request, userID int6
 	if !ok {
 		return
 	}
-	result, err := api.pool.Exec(r.Context(), `DELETE FROM expenses WHERE id = $1 AND user_id = $2`, id, userID)
-	if err != nil {
-		apiFailure(w, "delete expense", err)
+	err := api.ledger.delete(r.Context(), userID, id)
+	if errors.Is(err, errExpenseNotFound) {
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	if result.RowsAffected() == 0 {
-		w.WriteHeader(http.StatusNotFound)
+	if err != nil {
+		apiFailure(w, "delete expense", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
