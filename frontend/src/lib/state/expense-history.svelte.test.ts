@@ -63,6 +63,7 @@ test('refreshes the applied results even if an old append is in flight', async (
 	const append = history.loadMore();
 
 	deleted = true;
+	history.draft.query = 'unapplied';
 	await history.reload();
 	oldAppend.resolve(jsonResponse({ items: [train], nextCursor: 'stale-page' }));
 	await append;
