@@ -29,7 +29,6 @@
 	let signOutError = $state('');
 	let error = $state('');
 	let editing = $state<Expense | null>(null);
-	let expenseVersion = $state(0);
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -92,7 +91,6 @@
 		submitting = true;
 		try {
 			await ledger.add(draft);
-			expenseVersion += 1;
 			formDirty = false;
 			return true;
 		} catch (cause) {
@@ -109,7 +107,6 @@
 		submitting = true;
 		try {
 			await ledger.update(editing.id, draft);
-			expenseVersion += 1;
 			formDirty = false;
 			return true;
 		} catch (cause) {
@@ -127,7 +124,6 @@
 				editing = null;
 				error = '';
 			}
-			expenseVersion += 1;
 			showToast('success', 'Expense deleted.');
 			return true;
 		} catch {
@@ -366,7 +362,7 @@
 		{:else if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} />
 		{:else}
-			{#key historyRemount}<ExpenseHistory initialFilters={historyFilters} reloadVersion={expenseVersion} onEdit={(expense) => { editing = expense; error = ''; view = 'add'; }} onDelete={deleteExpense} onFiltersChange={(filters) => historyFilters = filters} />{/key}
+			{#key historyRemount}<ExpenseHistory initialFilters={historyFilters} onEdit={(expense) => { editing = expense; error = ''; view = 'add'; }} onDelete={deleteExpense} onFiltersChange={(filters) => historyFilters = filters} />{/key}
 		{/if}
 		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
 	{/if}

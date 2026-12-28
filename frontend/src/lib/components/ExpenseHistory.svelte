@@ -1,13 +1,12 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import type { Expense, ExpenseHistoryFilters } from '$lib/api/types';
 	import { formatCurrency } from '$lib/utils/format-currency';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 
-	let { initialFilters, reloadVersion, onEdit, onDelete, onFiltersChange }: {
+	let { initialFilters, onEdit, onDelete, onFiltersChange }: {
 		initialFilters: ExpenseHistoryFilters;
-		reloadVersion: number;
 		onEdit: (expense: Expense) => void;
 		onDelete: (expense: Expense) => Promise<boolean>;
 		onFiltersChange: (filters: ExpenseHistoryFilters) => void;
@@ -27,9 +26,8 @@
 	let categoryNames = $derived(new Map(ledger.categories.map((category) => [category.id, category.name])));
 	let filtersActive = $derived(applied.query.length > 0 || applied.categoryId !== null || applied.currency.length > 0 || applied.from.length > 0 || applied.to.length > 0);
 
-	$effect(() => {
-		reloadVersion;
-		void untrack(() => history.reload(applied));
+	onMount(() => {
+		void history.reload(applied);
 	});
 
 	$effect(() => {
@@ -61,7 +59,10 @@
 		if (!confirming) return;
 		deleting = true;
 		try {
-			if (await onDelete(confirming)) confirming = null;
+			if (await onDelete(confirming)) {
+				confirming = null;
+				void history.reload(applied);
+			}
 		} finally {
 			deleting = false;
 		}

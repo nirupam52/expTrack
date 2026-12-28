@@ -48,3 +48,23 @@ test('retries a failed append from page one', async () => {
 	expect(history.expenses).toEqual([market]);
 	expect(history.canLoadMore).toBe(true);
 });
+
+test('refreshes the applied results even if an old append is in flight', async () => {
+	const oldAppend = Promise.withResolvers<unknown>();
+	let deleted = false;
+	const calls = stubFetch((url) => url.includes('cursor=')
+		? oldAppend.promise
+		: jsonResponse(deleted ? { items: [], nextCursor: null } : { items: [market], nextCursor: 'older-page' }));
+	const history = new ExpenseHistoryState();
+	await history.reload(filters);
+	const append = history.loadMore(filters);
+
+	deleted = true;
+	await history.reload(filters);
+	oldAppend.resolve(jsonResponse({ items: [train], nextCursor: 'stale-page' }));
+	await append;
+
+	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market');
+	expect(history.expenses).toEqual([]);
+	expect(history.canLoadMore).toBe(false);
+});
