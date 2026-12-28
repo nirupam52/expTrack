@@ -2,7 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { HttpError } from '$lib/api/client';
-	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft, ExpenseHistoryFilters } from '$lib/api/types';
+	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft } from '$lib/api/types';
+	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import AuthForm from '$lib/components/AuthForm.svelte';
@@ -19,7 +20,7 @@
 		message: string;
 	};
 	type View = 'dashboard' | 'add' | 'history' | 'account';
-	const emptyHistoryFilters: ExpenseHistoryFilters = { query: '', categoryId: null, currency: '', from: '', to: '' };
+	const history = new ExpenseHistoryState();
 
 	let session = $derived(sessionStore.current);
 	let categories = $derived(ledger.categories);
@@ -37,11 +38,6 @@
 	let currencyError = $state('');
 	let passwordError = $state('');
 	let authNotice = $state('');
-	let historyFilters = $state<ExpenseHistoryFilters>({ ...emptyHistoryFilters });
-
-	// Bumped only by explicit viewHistory calls (nav reset, dashboard drill-down); user-applied
-	// filters reported via onFiltersChange update historyFilters without remounting ExpenseHistory.
-	let historyRemount = $state(0);
 	let toast = $state<Toast | null>(null);
 	let toastSequence = 0;
 	let profileMenuOpen = $state(false);
@@ -155,6 +151,7 @@
 		signOutError = '';
 		try {
 			await sessionStore.signOut();
+			history.release();
 			editing = null;
 			view = 'dashboard';
 			formDirty = false;
@@ -165,19 +162,42 @@
 		}
 	}
 
-	function viewHistory(filters: Partial<ExpenseHistoryFilters> = {}) {
-		if (!canLeaveForm()) return;
-		historyFilters = { ...emptyHistoryFilters, ...filters };
-		historyRemount += 1;
+	function enterHistory() {
+		if (!canLeaveForm()) return false;
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
+		view = 'history';
+		return true;
+	}
+
+	function viewHistory() {
+		if (enterHistory()) void history.open();
+	}
+
+	function viewCategoryHistory(categoryId: number, month: string, currency: string) {
+		if (enterHistory()) void history.drillDown(categoryId, month, currency);
+	}
+
+	function editExpense(expense: Expense) {
+		history.leave();
+		editing = expense;
+		error = '';
+		view = 'add';
+	}
+
+	function returnToHistory() {
+		editing = null;
+		error = '';
+		formDirty = false;
+		void history.resume();
 		view = 'history';
 	}
 
 	function startAddExpense() {
 		if (view === 'add') return;
 		if (!canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -187,6 +207,7 @@
 
 	function viewDashboard() {
 		if (!canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
@@ -202,6 +223,7 @@
 	function openAccountSettings() {
 		if (view === 'account') return;
 		if (!canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -232,6 +254,7 @@
 		savingPassword = true;
 		try {
 			await sessionStore.changePassword(passwords);
+			history.release();
 			view = 'dashboard';
 			editing = null;
 			formDirty = false;
@@ -311,11 +334,6 @@
 		event.preventDefault();
 		event.returnValue = '';
 	}
-
-	function monthEnd(month: string) {
-		const [year, monthNumber] = month.split('-').map(Number);
-		return `${month}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate().toString().padStart(2, '0')}`;
-	}
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} onbeforeunload={warnBeforeUnload} />
@@ -325,7 +343,7 @@
 	<header>
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}>ExpTrack</a>
 		{#if session}
-			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={() => viewHistory()}>History</button></nav>
+			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory}>History</button></nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
 					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown}>Profile</button>
@@ -353,16 +371,16 @@
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
 	{:else}
 		{#if view === 'dashboard'}
-			<Dashboard onAddExpense={startAddExpense} onViewHistory={() => viewHistory()} onViewCategory={(categoryId, month, currency) => viewHistory({ categoryId, currency, from: `${month}-01`, to: monthEnd(month) })} />
+			<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />
 		{:else if view === 'add'}
 			<section class="ledger" aria-labelledby="add-expense-title">
 				<div class="heading"><div><p class="eyebrow">{editing ? 'Correction' : 'Your ledger'}</p><h1 id="add-expense-title">{editing ? 'Edit expense' : 'Add an expense'}</h1></div><p>{editing?.currency ?? session.defaultCurrency}</p></div>
-				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={() => { editing = null; error = ''; formDirty = false; view = 'history'; }} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
+				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
 			</section>
 		{:else if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} />
 		{:else}
-			{#key historyRemount}<ExpenseHistory initialFilters={historyFilters} onEdit={(expense) => { editing = expense; error = ''; view = 'add'; }} onDelete={deleteExpense} onFiltersChange={(filters) => historyFilters = filters} />{/key}
+			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}
 		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
 	{/if}

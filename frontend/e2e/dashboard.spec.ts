@@ -267,6 +267,65 @@ test('keeps the expense and confirmation open when deletion fails', async ({ pag
 	await expect(page.getByText('Market', { exact: true })).toBeVisible();
 });
 
+for (const exit of ['sign out', 'change password']) {
+	test(`starts a fresh history after ${exit}`, async ({ page }) => {
+		await mockLedger(page);
+		let signedInAgain = false;
+		const queries: Array<string | null> = [];
+		await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+		await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+			queries.push(new URL(route.request().url()).searchParams.get('query'));
+			const items = signedInAgain ? [{ ...dashboard.recentExpenses[0], id: 9, title: 'New session expense' }] : dashboard.recentExpenses;
+			return route.fulfill({ json: { items, nextCursor: null } });
+		});
+		await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+		await page.route('**/api/auth/login', (route) => {
+			signedInAgain = true;
+			return route.fulfill({ status: 204 });
+		});
+
+		await page.goto('/');
+		const history = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' });
+		const search = page.getByRole('textbox', { name: 'Search title or note' });
+		const apply = page.getByRole('button', { name: 'Apply filters' });
+		const profile = page.getByRole('button', { name: 'Profile' });
+		await history.click();
+		await search.fill('Market');
+		await apply.click();
+		await expect(apply).toBeEnabled();
+
+		if (exit === 'sign out') {
+			let attempts = 0;
+			await page.route('**/api/auth/logout', (route) => route.fulfill({ status: ++attempts === 1 ? 500 : 204 }));
+			const signOut = page.getByRole('menuitem', { name: 'Sign out' });
+			await profile.click();
+			await signOut.click();
+			await expect(page.getByRole('alert')).toHaveText('Could not sign out. Please try again.');
+			await expect(search).toHaveValue('Market');
+			await expect(page.getByText('Market', { exact: true })).toBeVisible();
+			await profile.click();
+			await signOut.click();
+		} else {
+			await page.route('**/api/account/password', (route) => route.fulfill({ status: 204 }));
+			await profile.click();
+			await page.getByRole('menuitem', { name: 'Account settings' }).click();
+			await page.getByLabel('Current password').fill('old-password-1234');
+			await page.getByLabel('New password', { exact: true }).fill('fresh-password-5678');
+			await page.getByLabel('Confirm new password').fill('fresh-password-5678');
+			await page.getByRole('button', { name: 'Change password' }).click();
+		}
+
+		await page.getByLabel('Email').fill(session.email);
+		await page.getByLabel('Password', { exact: true }).fill('fresh-password-5678');
+		await page.getByRole('button', { name: 'Sign in' }).click();
+		await history.click();
+		await expect(search).toHaveValue('');
+		await expect(page.getByText('New session expense')).toBeVisible();
+		await expect(page.getByText('Market', { exact: true })).toBeHidden();
+		expect(queries).toEqual([null, 'Market', null]);
+	});
+}
+
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { ...dashboard, currencies: [] } }));
