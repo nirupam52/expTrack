@@ -21,7 +21,9 @@ test('loads the dashboard', async ({ page }) => {
 
 	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 	await expect(page.getByText('$42.50')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' })).toContainText('$30.00');
+	const category = page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' });
+	await expect(category).toContainText('$30.00');
+	expect((await category.locator('..').boundingBox())!.height).toBeLessThanOrEqual(46);
 	const recent = page.getByRole('region', { name: 'Latest · all currencies & dates' });
 	await expect(recent.getByText('Market')).toBeVisible();
 	await expect(recent.getByText('$30.00')).toBeVisible();
@@ -132,7 +134,7 @@ test('opens filtered history from a dashboard category with currency prefill', a
 	});
 
 	await page.goto('/');
-	await page.setViewportSize({ width: 390, height: 420 });
+	await page.setViewportSize({ width: 390, height: 350 });
 	const category = page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' });
 	const categoryTarget = await category.elementHandle();
 	await categoryTarget!.evaluate((button) => {

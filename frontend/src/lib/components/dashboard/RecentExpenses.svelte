@@ -90,6 +90,7 @@
 
 	.recent-expenses li {
 		border-bottom: 1px solid var(--color-border);
+		padding: 0;
 	}
 
 	.expense-row {
@@ -133,7 +134,8 @@
 	}
 
 	.expense-copy strong,
-	.expense-amount {
+	.expense-row .expense-amount {
+		color: var(--color-text);
 		font-size: .9rem;
 		font-weight: 600;
 	}

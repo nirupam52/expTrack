@@ -73,6 +73,7 @@
 
 	.category-list li {
 		border-bottom: 1px solid var(--color-border);
+		padding: 0;
 	}
 
 	.category-list button {
@@ -96,6 +97,10 @@
 		border-radius: 3px;
 		content: '';
 		height: .625rem;
+	}
+
+	.category-list .category-name {
+		color: inherit;
 	}
 
 	.category-name,
