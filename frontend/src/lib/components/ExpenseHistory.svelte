@@ -5,12 +5,11 @@
 	import type { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 
 	type Picker = 'Dates' | 'Category' | 'Currency';
-	let { history, title = 'History', onBack, onEdit, onDelete }: {
+	let { history, title = 'History', onBack, onEdit }: {
 		history: ExpenseHistoryState;
 		title?: string;
 		onBack?: () => void;
 		onEdit: (expense: Expense, trigger: HTMLButtonElement) => void;
-		onDelete: (expense: Expense) => Promise<boolean>;
 	} = $props();
 
 	const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -24,9 +23,6 @@
 	let to = $state('');
 	let currency = $state('');
 	let currentMonth = $state(new Date());
-	let confirming = $state<Expense | null>(null);
-	let deleting = $state(false);
-	let deleteDialog = $state<HTMLDialogElement>();
 	let categoryNames = $derived(new Map(ledger.categories.map((category) => [category.id, category.name])));
 	let filters = $derived(history.filters);
 	let knownCurrencies = $derived([...new Set(history.expenses.map((expense) => expense.currency))].sort());
@@ -47,11 +43,6 @@
 		if (!picker && pickerDialog.open) pickerDialog.close();
 	});
 
-	$effect(() => {
-		if (!deleteDialog) return;
-		if (confirming && !deleteDialog.open) deleteDialog.showModal();
-		if (!confirming && deleteDialog.open) deleteDialog.close();
-	});
 
 	function openPicker(next: Picker) {
 		custom = false;
@@ -79,23 +70,6 @@
 		void history.apply();
 	}
 
-	async function confirmDelete() {
-		if (!confirming) return;
-		deleting = true;
-		try {
-			if (await onDelete(confirming)) {
-				confirming = null;
-				void history.reload();
-			}
-		} finally {
-			deleting = false;
-		}
-	}
-
-	function cancelDelete(event: Event) {
-		if (deleting) event.preventDefault();
-		else confirming = null;
-	}
 </script>
 
 <section class="history" aria-labelledby="history-title">
@@ -142,7 +116,6 @@
 						<span class="row-copy"><strong>{expense.title}</strong><span class="metadata">{name}{#if expense.note} · {expense.note}{/if}</span></span>
 						<b>{formatCurrency(expense)}</b><span class="chevron" aria-hidden="true">›</span>
 					</button>
-					<button class="danger" type="button" onclick={() => confirming = expense}>Delete</button>
 				</li>
 			{/each}
 		</ul>
@@ -184,10 +157,6 @@
 			{/if}
 		</div>
 	{/if}
-</dialog>
-
-<dialog bind:this={deleteDialog} oncancel={cancelDelete} aria-labelledby="delete-title">
-	{#if confirming}<h2 id="delete-title">Delete “{confirming.title}”?</h2><p>This permanently removes the expense. It cannot be undone.</p><div class="dialog-actions"><button class="quiet" onclick={() => confirming = null} disabled={deleting}>Cancel</button><button class="danger destructive" onclick={confirmDelete} disabled={deleting}>{deleting ? 'Deleting…' : 'Delete expense'}</button></div>{/if}
 </dialog>
 
 <style>

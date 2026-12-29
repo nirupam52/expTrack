@@ -12,12 +12,12 @@
 	import ExpenseHistory from '$lib/components/ExpenseHistory.svelte';
 	import DaybookEntry from '$lib/components/DaybookEntry.svelte';
 	import ExpenseSheet from '$lib/components/ExpenseSheet.svelte';
+	import ExpenseDeleteDialog from '$lib/components/ExpenseDeleteDialog.svelte';
 	import { today } from '$lib/utils/date';
 	import { amountForInput, formatCurrency } from '$lib/utils/format-currency';
 
 	type Toast = {
 		id: number;
-		kind: 'success' | 'error';
 		message: string;
 		expense?: Expense;
 		filteredOut?: boolean;
@@ -48,6 +48,8 @@
 	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
 	let addTrigger = $state<HTMLButtonElement>();
 	let editOffset: number | undefined;
+	let confirmingDelete = $state<Expense | null>(null);
+	let deleteTrigger = $state<HTMLButtonElement>();
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -118,7 +120,7 @@
 				addTrigger?.focus({ preventScroll: true });
 			}
 			const filteredOut = view === 'history' && !history.matchesScope(saved);
-			if (!another) showToast('success', message, saved, filteredOut);
+			if (!another) showToast(message, saved, filteredOut);
 			if (!original && view === 'history') {
 				if (filteredOut || !history.filters.query) void history.reload();
 				else {
@@ -139,28 +141,43 @@
 		}
 	}
 
-	async function deleteExpense(expense: Expense) {
-		try {
-			await ledger.remove(expense.id);
-			if (editing?.id === expense.id) {
-				editing = null;
-				error = '';
-			}
-			showToast('success', 'Expense deleted.');
-			return true;
-		} catch {
-			showToast('error', 'Could not delete the expense. Please try again.');
-			return false;
+	function beginDelete() {
+		if (!editing) return;
+		if (formDirty && !window.confirm('Discard the changes to this expense?')) return;
+		confirmingDelete = editing;
+	}
+
+	async function finishDelete(deleted: boolean) {
+		confirmingDelete = null;
+		closeEntry();
+		if (deleted) showToast('Expense deleted.');
+		if (view === 'history') {
+			await history.reload();
+			await tick();
+			if (view === 'history' && !entry) document.getElementById('history-title')?.focus();
+		} else {
+			await dashboard?.load();
+			await tick();
+			if (!entry && view === 'dashboard') document.getElementById('dashboard-title')?.focus();
 		}
+	}
+
+	function cancelDelete(unconfirmed: boolean) {
+		if (unconfirmed) {
+			void finishDelete(false);
+			return;
+		}
+		confirmingDelete = null;
+		deleteTrigger?.focus();
 	}
 
 	function isBadRequest(cause: unknown): cause is HttpError & { status: 400 } {
 		return cause instanceof HttpError && cause.status === 400;
 	}
 
-	function showToast(kind: Toast['kind'], message: string, expense?: Expense, filteredOut?: boolean) {
+	function showToast(message: string, expense?: Expense, filteredOut?: boolean) {
 		const id = ++toastSequence;
-		toast = { id, kind, message, expense, filteredOut };
+		toast = { id, message, expense, filteredOut };
 		window.setTimeout(() => {
 			if (toast?.id === id) toast = null;
 		}, 6000);
@@ -500,13 +517,16 @@
 		{#if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
 		{:else if view === 'history'}
-			<ExpenseHistory {history} title={drill?.title} onBack={drill ? returnToOverview : undefined} onEdit={editExpense} onDelete={deleteExpense} />
+			<ExpenseHistory {history} title={drill?.title} onBack={drill ? returnToOverview : undefined} onEdit={editExpense} />
 		{/if}
 		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
 			{#if entry}
 				<DaybookEntry {categories} bind:draft={() => entry!, (draft) => entry = draft}
 					editing={!!editing} {fractionDigits} {quickCategoryIds} busy={submitting}
 					amountError={error} status={entryStatus} onDirty={() => formDirty = true} onSave={saveEntry}>
+					{#snippet actions()}
+						{#if editing}<button class="danger" type="button" bind:this={deleteTrigger} onclick={beginDelete}>Delete expense…</button>{/if}
+					{/snippet}
 					{#snippet recovery()}
 						{#if saveUnknown}
 							<div>
@@ -518,10 +538,13 @@
 				</DaybookEntry>
 			{/if}
 		</ExpenseSheet>
+		{#if confirmingDelete}
+			<ExpenseDeleteDialog expense={confirmingDelete} onCancel={cancelDelete} onDeleted={() => void finishDelete(true)} />
+		{/if}
 		{#if suspended}<div class="toast"><button id="return-to-draft" class="quiet" onclick={() => returnToDraft()}>Return to draft</button></div>{/if}
 		{#if toast}
-			<div class:toast-error={toast.kind === 'error'} class="toast">
-				<span role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</span>
+			<div class="toast">
+				<span role="status">{toast.message}</span>
 				{#if toast.expense}<button class="quiet" onclick={() => toast?.expense && editExpense(toast.expense, addTrigger)}>Edit</button>{/if}
 				{#if toast.filteredOut}
 					<p>It doesn't match these filters. <button class="quiet" onclick={() => { toast = null; void history.clear(); }}>Clear filters</button></p>

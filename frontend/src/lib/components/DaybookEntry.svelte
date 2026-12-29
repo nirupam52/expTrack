@@ -5,7 +5,7 @@
 
 	let {
 		draft = $bindable(), categories, quickCategoryIds, fractionDigits = 2, editing, busy,
-		amountError, onSave, onDirty, status, recovery
+		amountError, onSave, onDirty, status, recovery, actions
 	}: {
 		draft: ExpenseDraft;
 		categories: readonly Category[];
@@ -18,6 +18,7 @@
 		onDirty: () => void;
 		status?: string;
 		recovery?: Snippet;
+		actions?: Snippet;
 	} = $props();
 
 	const id = $props.id();
@@ -180,6 +181,7 @@
 	</label>
 
 	<div class="form-actions">
+		{@render actions?.()}
 		<button class="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
 		{#if !editing}<button class="chip" type="submit" value="another" disabled={busy}>Save + another</button>{/if}
 	</div>

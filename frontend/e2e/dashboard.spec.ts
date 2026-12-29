@@ -67,7 +67,8 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
 	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('button', { name: /Market/ }).click();
+	await page.getByRole('button', { name: 'Delete expense…', exact: true }).click();
 
 	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 	const sizes = await page.locator('button:visible, input:visible, select:visible').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
@@ -289,25 +290,58 @@ test('reopens History with blank filters and no old rows while page one loads', 
 	await expect(page.getByText('Market', { exact: true })).toBeVisible();
 });
 
-test('keeps the expense and confirmation open when deletion fails', async ({ page }) => {
-	await mockLedger(page);
-	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
-	await page.route('**/api/expenses', (route) => route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } }));
-	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
-	await page.route('**/api/expenses/1', (route) => route.fulfill({ status: 500 }));
+for (const [failure, reconciliation] of [[500, 'present'], [504, 'present'], [500, 'absent'], [500, 'failed']] as const) {
+	test(`requires an exact ID match to retry a ${failure} delete with a ${reconciliation} ledger response`, async ({ page }) => {
+		await mockLedger(page);
+		await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+		await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+		const release = Promise.withResolvers<void>();
+		let deletes = 0;
+		await page.route(/\/api\/expenses(?:\?.*)?$/, async (route) => {
+			if (!deletes || new URL(route.request().url()).searchParams.has('categoryId')) {
+				return route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } });
+			}
+			await release.promise;
+			if (reconciliation === 'failed') return route.fulfill({ status: 500 });
+			const items = reconciliation === 'present' ? dashboard.recentExpenses : [];
+			return route.fulfill({ json: { items, nextCursor: null } });
+		});
+		await page.route('**/api/expenses/1', (route) => {
+			deletes++;
+			return route.fulfill({ status: failure });
+		});
 
-	await page.goto('/');
-	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
-	await page.getByRole('button', { name: 'Delete', exact: true }).click();
-	const dialog = page.getByRole('dialog');
-	await dialog.getByRole('button', { name: 'Delete expense' }).click();
-
-	await expect(page.getByRole('alert')).toHaveText('Could not delete the expense. Please try again.');
-	await expect(dialog).toBeVisible();
-	await expect(dialog.getByRole('button', { name: 'Delete expense' })).toBeEnabled();
-	await dialog.getByRole('button', { name: 'Cancel' }).click();
-	await expect(page.getByText('Market', { exact: true })).toBeVisible();
-});
+		await page.goto('/');
+		await page.getByRole('navigation').getByRole('button', { name: 'History' }).click();
+		await page.getByRole('button', { name: 'All categories' }).click();
+		await page.getByRole('dialog', { name: 'Category' }).getByRole('button', { name: 'Groceries' }).click();
+		await page.getByRole('button', { name: /Market/ }).click();
+		await page.getByRole('button', { name: 'Delete expense…', exact: true }).click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		try {
+			await dialog.getByRole('button', { name: 'Delete expense', exact: true }).click();
+			await expect(dialog.getByRole('alert')).toHaveText("Couldn't confirm deletion. Checking your ledger…");
+			await page.keyboard.press('Escape');
+			await expect(dialog).toBeVisible();
+		} finally {
+			release.resolve();
+		}
+		if (reconciliation === 'present') {
+			await expect(dialog.getByRole('alert')).toContainText("It's still in your ledger.");
+			await expect(dialog.getByRole('button', { name: 'Delete again' })).toBeEnabled();
+			await dialog.getByRole('button', { name: 'Cancel' }).click();
+			await expect(page.getByRole('button', { name: 'Delete expense…' })).toBeFocused();
+		} else {
+			await expect(dialog.getByRole('alert')).toHaveText("Couldn't confirm whether it was deleted. Check History before trying again.");
+			await expect(dialog.getByRole('button', { name: /Delete/ })).toHaveCount(0);
+			await dialog.getByRole('button', { name: 'Close' }).click();
+			await expect(page.getByRole('dialog', { name: 'Edit expense' })).toBeHidden();
+		}
+		expect(deletes).toBe(1);
+		await expect(page.getByText('Expense deleted.', { exact: true })).toHaveCount(0);
+	});
+}
 
 test('ignores the previous page one when History reopens before it arrives', async ({ page }) => {
 	await mockLedger(page);

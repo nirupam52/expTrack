@@ -12,7 +12,7 @@
 <div class="dashboard-heading">
 	<div>
 		<p>{monthLabel} · whole month (UTC)</p>
-		<h1 id="dashboard-title">Overview</h1>
+		<h1 id="dashboard-title" tabindex="-1">Overview</h1>
 	</div>
 	{#if currencies.length > 1}
 		<label class="currency-picker">

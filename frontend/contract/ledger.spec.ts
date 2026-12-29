@@ -207,13 +207,15 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 
 		await test.step('cancel deletion, then confirm it and update the dashboard', async () => {
 			const row = expenseRow(page, edited.title);
-			const remove = row.getByRole('button', { name: 'Delete', exact: true });
-			const dialog = page.getByRole('dialog');
+			await row.getByRole('button', { name: new RegExp(edited.title) }).click();
+			const edit = page.getByRole('dialog', { name: 'Edit expense' });
+			const remove = edit.getByRole('button', { name: 'Delete expense…', exact: true });
+			const dialog = page.getByRole('alertdialog');
 			await remove.click();
 			await expect(dialog).toContainText(edited.title);
 			await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 			await expect(dialog).toBeHidden();
-			await expect(row).toBeVisible();
+			await expect(edit).toBeVisible();
 
 			await remove.click();
 			await dialog.getByRole('button', { name: 'Delete expense', exact: true }).click();
