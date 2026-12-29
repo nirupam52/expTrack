@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { HttpError } from '$lib/api/client';
 	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft } from '$lib/api/types';
@@ -11,6 +11,7 @@
 	import Dashboard from '$lib/components/Dashboard.svelte';
 	import ExpenseHistory from '$lib/components/ExpenseHistory.svelte';
 	import ExpenseForm from '$lib/components/ExpenseForm.svelte';
+	import ExpenseSheet from '$lib/components/ExpenseSheet.svelte';
 	import { today } from '$lib/utils/date';
 	import { amountForInput } from '$lib/utils/format-currency';
 
@@ -19,7 +20,7 @@
 		kind: 'success' | 'error';
 		message: string;
 	};
-	type View = 'dashboard' | 'add' | 'history' | 'account';
+	type View = 'dashboard' | 'history' | 'account';
 	const history = new ExpenseHistoryState();
 
 	let session = $derived(sessionStore.current);
@@ -30,6 +31,8 @@
 	let signOutError = $state('');
 	let error = $state('');
 	let editing = $state<Expense | null>(null);
+	let sheet = $state<ExpenseSheet>();
+	let entry = $state<ExpenseDraft | null>(null);
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -84,6 +87,7 @@
 	}
 
 	async function addExpense(draft: ExpenseDraft) {
+		if (submitting) return false;
 		error = '';
 		submitting = true;
 		try {
@@ -99,7 +103,7 @@
 	}
 
 	async function updateExpense(draft: ExpenseDraft) {
-		if (!editing) return false;
+		if (!editing || submitting) return false;
 		error = '';
 		submitting = true;
 		try {
@@ -180,30 +184,42 @@
 		if (enterHistory()) void history.drillDown(categoryId, month, currency);
 	}
 
-	function editExpense(expense: Expense) {
-		history.leave();
+	function editExpense(expense: Expense, trigger?: HTMLElement) {
 		editing = expense;
-		error = '';
-		view = 'add';
+		openEntry({ title: expense.title, amount: amountForInput(expense), categoryId: expense.categoryId,
+			date: expense.date, note: expense.note ?? '', currency: expense.currency }, trigger);
 	}
 
-	function returnToHistory() {
+	function finishEdit() {
+		closeEntry();
+		if (view === 'history') void history.resume();
+	}
+
+	function closeEntry() {
+		sheet?.close();
+		entry = null;
 		editing = null;
 		error = '';
 		formDirty = false;
-		void history.resume();
-		view = 'history';
 	}
 
-	function startAddExpense() {
-		if (view === 'add') return;
-		if (!canLeaveForm()) return;
-		if (view === 'history') history.leave();
-		editing = null;
+	function requestEntryClose() {
+		if (submitting || (formDirty && !window.confirm('Discard the changes to this expense?'))) return;
+		if (editing) finishEdit();
+		else closeEntry();
+	}
+
+	function openEntry(draft: ExpenseDraft, trigger?: HTMLElement) {
 		error = '';
 		formDirty = false;
-		accountDirty = false;
-		view = 'add';
+		flushSync(() => { entry = draft; });
+		sheet?.open(trigger);
+	}
+
+	function startAddExpense(trigger?: HTMLElement) {
+		if (entry || !session || !canLeaveForm()) return;
+		editing = null;
+		openEntry({ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
 	}
 
 	function viewDashboard() {
@@ -216,7 +232,6 @@
 	}
 
 	function canLeaveForm() {
-		if (view === 'add') return !formDirty || window.confirm('Discard the changes to this expense?');
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
 	}
@@ -356,7 +371,7 @@
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="4" /></svg>
 					Overview
 				</button>
-				<button class="nav-add" class:active={view === 'add'} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense}>
+				<button class="nav-add" disabled={loading || !!loadError} onclick={(event) => startAddExpense(event.currentTarget)}>
 					<span aria-hidden="true">+</span> Add expense
 				</button>
 				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory}>
@@ -392,16 +407,24 @@
 	{:else}
 		{#if view === 'dashboard'}
 			<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />
-		{:else if view === 'add'}
-			<section class="ledger" aria-labelledby="add-expense-title">
-				<div class="heading"><div><p class="eyebrow">{editing ? 'Correction' : 'Your ledger'}</p><h1 id="add-expense-title">{editing ? 'Edit expense' : 'Add an expense'}</h1></div><p>{editing?.currency ?? session.defaultCurrency}</p></div>
-				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
-			</section>
 		{:else if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
 		{:else}
 			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}
+		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
+			{#if entry}
+				<p>{entry.currency} · {editing ? 'recorded' : 'captured'}</p>
+				<ExpenseForm {categories} initial={entry} {submitting} {error}
+					submitLabel={editing ? 'Save changes' : 'Save expense'}
+					onCancel={editing ? requestEntryClose : undefined}
+					onDirty={() => formDirty = true}
+					onSubmit={editing ? async (draft) => {
+						if (await updateExpense(draft)) finishEdit();
+						return false;
+					} : addExpense} />
+			{/if}
+		</ExpenseSheet>
 		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
 	{/if}
 </main>

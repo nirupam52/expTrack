@@ -70,7 +70,7 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 	await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
 	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
-	const sizes = await page.locator('button, input, select').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
+	const sizes = await page.locator('button:visible, input:visible, select:visible').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
 	expect(sizes.every((box) => box.width >= 44 && box.height >= 44)).toBe(true);
 });
 
@@ -93,7 +93,14 @@ test('prioritises adding an expense in the desktop overview', async ({ page }) =
 	expect(recentBox!.y).toBeLessThanOrEqual(summaryBox!.y + 1);
 
 	await addExpense.click();
-	await expect(page.getByRole('heading', { name: 'Add an expense' })).toBeVisible();
+	const sheet = page.getByRole('dialog', { name: 'New expense' });
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByLabel('Amount')).toBeFocused();
+	const drawer = await sheet.boundingBox();
+	expect(drawer!.width).toBe(440);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	await expect(addExpense).toBeFocused();
 });
 
 test('shows a dashboard error and retries', async ({ page }) => {

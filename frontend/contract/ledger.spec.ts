@@ -145,8 +145,8 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 
 		await test.step('edit an expense without changing its recorded currency', async () => {
 			await expenseRow(page, market.title).getByRole('button', { name: 'Edit', exact: true }).click();
-			const editForm = page.getByRole('region', { name: 'Edit expense' });
-			await expect(editForm.getByText('USD', { exact: true })).toBeVisible();
+			const editForm = page.getByRole('dialog', { name: 'Edit expense' });
+			await expect(editForm.getByText('USD · recorded', { exact: true })).toBeVisible();
 			await expect(page.getByLabel('Amount', { exact: true })).toHaveValue(market.amount);
 			await fillExpense(page, edited);
 			await page.getByRole('button', { name: 'Save changes', exact: true }).click();
