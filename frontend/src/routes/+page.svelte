@@ -13,12 +13,13 @@
 	import DaybookEntry from '$lib/components/DaybookEntry.svelte';
 	import ExpenseSheet from '$lib/components/ExpenseSheet.svelte';
 	import { today } from '$lib/utils/date';
-	import { amountForInput } from '$lib/utils/format-currency';
+	import { amountForInput, formatCurrency } from '$lib/utils/format-currency';
 
 	type Toast = {
 		id: number;
 		kind: 'success' | 'error';
 		message: string;
+		expense?: Expense;
 	};
 	type View = 'dashboard' | 'history' | 'account';
 	const history = new ExpenseHistoryState();
@@ -34,6 +35,10 @@
 	let sheet = $state<ExpenseSheet>();
 	let entry = $state<ExpenseDraft | null>(null);
 	let dashboardVersion = $state(0);
+	let saveUnknown = $state(false);
+	let entryStatus = $state('');
+	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
+	let addTrigger = $state<HTMLButtonElement>();
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -90,21 +95,26 @@
 	async function saveEntry(another: boolean) {
 		if (!entry || submitting) return false;
 		error = '';
+		saveUnknown = false;
 		submitting = true;
+		const original = editing;
 		try {
-			if (editing) {
-				await ledger.update(editing.id, entry);
-				finishEdit();
-			} else {
-				await ledger.add(entry);
-				formDirty = false;
-				if (!another) closeEntry();
-				if (view === 'history') void history.reload();
+			const saved = original ? await ledger.update(original.id, entry) : await ledger.add(entry);
+			const message = `Saved “${saved.title}” · ${formatCurrency(saved)}`;
+			formDirty = false;
+			if (another) entryStatus = message;
+			else if (editing) finishEdit();
+			else {
+				closeEntry();
+				addTrigger?.focus({ preventScroll: true });
 			}
+			if (!another) showToast('success', message, saved);
+			if (!original && view === 'history') void history.reload();
 			if (view === 'dashboard') dashboardVersion++;
 			return true;
 		} catch (cause) {
-			error = expenseError(cause, 'Could not save the expense. Please try again.');
+			if (isBadRequest(cause)) error = cause.detail || 'Check the amount and other expense details.';
+			else saveUnknown = true;
 			return false;
 		} finally {
 			submitting = false;
@@ -130,18 +140,12 @@
 		return cause instanceof HttpError && cause.status === 400;
 	}
 
-	function expenseError(cause: unknown, fallback: string) {
-		return isBadRequest(cause)
-			? `${cause.detail ? `${cause.detail}. ` : ''}Enter a title, positive amount, category, and date.`
-			: fallback;
-	}
-
-	function showToast(kind: Toast['kind'], message: string) {
+	function showToast(kind: Toast['kind'], message: string, expense?: Expense) {
 		const id = ++toastSequence;
-		toast = { id, kind, message };
+		toast = { id, kind, message, expense };
 		window.setTimeout(() => {
 			if (toast?.id === id) toast = null;
-		}, 5000);
+		}, 6000);
 	}
 
 	async function signOut() {
@@ -150,6 +154,8 @@
 		try {
 			await sessionStore.signOut();
 			history.release();
+			suspended = null;
+			toast = null;
 			editing = null;
 			view = 'dashboard';
 			formDirty = false;
@@ -162,6 +168,7 @@
 
 	function enterHistory() {
 		if (!canLeaveForm()) return false;
+		toast = null;
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
@@ -178,6 +185,11 @@
 	}
 
 	function editExpense(expense: Expense, trigger?: HTMLElement) {
+		if (suspended) {
+			returnToDraft();
+			return;
+		}
+		toast = null;
 		editing = expense;
 		openEntry({ title: expense.title, amount: amountForInput(expense), categoryId: expense.categoryId,
 			date: expense.date, note: expense.note ?? '', currency: expense.currency }, trigger);
@@ -194,6 +206,26 @@
 		editing = null;
 		error = '';
 		formDirty = false;
+		saveUnknown = false;
+		entryStatus = '';
+	}
+
+	function checkHistory() {
+		if (!entry || submitting) return;
+		suspended = { draft: { ...entry }, editing };
+		closeEntry();
+		viewHistory();
+		void tick().then(() => document.getElementById('return-to-draft')?.focus());
+	}
+
+	function returnToDraft(trigger?: HTMLElement) {
+		if (!suspended || !canLeaveForm()) return;
+		const draft = suspended;
+		suspended = null;
+		editing = draft.editing;
+		openEntry(draft.draft, trigger ?? addTrigger);
+		formDirty = true;
+		saveUnknown = true;
 	}
 
 	function requestEntryClose() {
@@ -211,12 +243,18 @@
 
 	function startAddExpense(trigger?: HTMLElement) {
 		if (entry || !session || !canLeaveForm()) return;
+		if (suspended) {
+			returnToDraft(trigger);
+			return;
+		}
+		toast = null;
 		editing = null;
 		openEntry({ title: '', amount: '', categoryId: null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
 	}
 
 	function viewDashboard() {
 		if (!canLeaveForm()) return;
+		toast = null;
 		if (view === 'history') history.leave();
 		editing = null;
 		formDirty = false;
@@ -233,6 +271,7 @@
 		if (view === 'account') return;
 		if (!canLeaveForm()) return;
 		accountFromHistory = view === 'history';
+		toast = null;
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -271,6 +310,8 @@
 		try {
 			await sessionStore.changePassword(passwords);
 			history.release();
+			suspended = null;
+			toast = null;
 			view = 'dashboard';
 			editing = null;
 			formDirty = false;
@@ -364,7 +405,7 @@
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="4" /></svg>
 					Overview
 				</button>
-				<button class="nav-add" disabled={loading || !!loadError} onclick={(event) => startAddExpense(event.currentTarget)}>
+				<button class="nav-add" bind:this={addTrigger} disabled={loading || !!loadError} onclick={(event) => startAddExpense(event.currentTarget)}>
 					<span aria-hidden="true">+</span> Add expense
 				</button>
 				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory}>
@@ -409,9 +450,24 @@
 			{#if entry}
 				<DaybookEntry {categories} bind:draft={() => entry!, (draft) => entry = draft}
 					editing={!!editing} fractionDigits={editing?.fractionDigits} busy={submitting}
-					amountError={error} onDirty={() => formDirty = true} onSave={saveEntry} />
+					amountError={error} status={entryStatus} onDirty={() => formDirty = true} onSave={saveEntry}>
+					{#snippet recovery()}
+						{#if saveUnknown}
+							<div>
+								<p class="error" role="alert">Save status unknown. Check History before you try again.</p>
+								<button class="quiet" type="button" onclick={checkHistory}>Check History (draft kept)</button>
+							</div>
+						{/if}
+					{/snippet}
+				</DaybookEntry>
 			{/if}
 		</ExpenseSheet>
-		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
+		{#if suspended}<div class="toast"><button id="return-to-draft" class="quiet" onclick={() => returnToDraft()}>Return to draft</button></div>{/if}
+		{#if toast}
+			<div class:toast-error={toast.kind === 'error'} class="toast">
+				<span role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</span>
+				{#if toast.expense}<button class="quiet" onclick={() => toast?.expense && editExpense(toast.expense, addTrigger)}>Edit</button>{/if}
+			</div>
+		{/if}
 	{/if}
 </main>
