@@ -10,7 +10,7 @@
 	import AccountSettings from '$lib/components/AccountSettings.svelte';
 	import Dashboard from '$lib/components/Dashboard.svelte';
 	import ExpenseHistory from '$lib/components/ExpenseHistory.svelte';
-	import ExpenseForm from '$lib/components/ExpenseForm.svelte';
+	import DaybookEntry from '$lib/components/DaybookEntry.svelte';
 	import ExpenseSheet from '$lib/components/ExpenseSheet.svelte';
 	import { today } from '$lib/utils/date';
 	import { amountForInput } from '$lib/utils/format-currency';
@@ -33,6 +33,7 @@
 	let editing = $state<Expense | null>(null);
 	let sheet = $state<ExpenseSheet>();
 	let entry = $state<ExpenseDraft | null>(null);
+	let dashboardVersion = $state(0);
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -86,32 +87,24 @@
 		}
 	}
 
-	async function addExpense(draft: ExpenseDraft) {
-		if (submitting) return false;
+	async function saveEntry(another: boolean) {
+		if (!entry || submitting) return false;
 		error = '';
 		submitting = true;
 		try {
-			await ledger.add(draft);
-			formDirty = false;
+			if (editing) {
+				await ledger.update(editing.id, entry);
+				finishEdit();
+			} else {
+				await ledger.add(entry);
+				formDirty = false;
+				if (!another) closeEntry();
+				if (view === 'history') void history.reload();
+			}
+			if (view === 'dashboard') dashboardVersion++;
 			return true;
 		} catch (cause) {
 			error = expenseError(cause, 'Could not save the expense. Please try again.');
-			return false;
-		} finally {
-			submitting = false;
-		}
-	}
-
-	async function updateExpense(draft: ExpenseDraft) {
-		if (!editing || submitting) return false;
-		error = '';
-		submitting = true;
-		try {
-			await ledger.update(editing.id, draft);
-			formDirty = false;
-			return true;
-		} catch (cause) {
-			error = expenseError(cause, 'Could not update the expense. Please try again.');
 			return false;
 		} finally {
 			submitting = false;
@@ -219,7 +212,7 @@
 	function startAddExpense(trigger?: HTMLElement) {
 		if (entry || !session || !canLeaveForm()) return;
 		editing = null;
-		openEntry({ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
+		openEntry({ title: '', amount: '', categoryId: null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
 	}
 
 	function viewDashboard() {
@@ -406,7 +399,7 @@
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
 	{:else}
 		{#if view === 'dashboard'}
-			<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />
+			{#key dashboardVersion}<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />{/key}
 		{:else if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
 		{:else}
@@ -414,15 +407,9 @@
 		{/if}
 		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
 			{#if entry}
-				<p>{entry.currency} · {editing ? 'recorded' : 'captured'}</p>
-				<ExpenseForm {categories} initial={entry} {submitting} {error}
-					submitLabel={editing ? 'Save changes' : 'Save expense'}
-					onCancel={editing ? requestEntryClose : undefined}
-					onDirty={() => formDirty = true}
-					onSubmit={editing ? async (draft) => {
-						if (await updateExpense(draft)) finishEdit();
-						return false;
-					} : addExpense} />
+				<DaybookEntry {categories} bind:draft={() => entry!, (draft) => entry = draft}
+					editing={!!editing} fractionDigits={editing?.fractionDigits} busy={submitting}
+					amountError={error} onDirty={() => formDirty = true} onSave={saveEntry} />
 			{/if}
 		</ExpenseSheet>
 		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}

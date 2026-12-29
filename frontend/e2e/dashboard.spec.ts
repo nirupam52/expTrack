@@ -204,7 +204,7 @@ test('keeps applied history filters after editing an expense', async ({ page }) 
 	await search.fill('Market');
 	await page.getByRole('button', { name: 'Apply filters' }).click();
 
-	for (const action of ['Cancel', 'Save changes']) {
+	for (const action of ['Close expense sheet', 'Save changes']) {
 		await search.fill('unapplied draft');
 		await loadMore.click();
 		await expect(page.getByText('Older market')).toBeVisible();

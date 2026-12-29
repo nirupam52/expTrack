@@ -1,0 +1,41 @@
+import { expect, test } from '@playwright/test';
+
+test('requires a category and keeps only category, date and currency for the next entry', async ({ page }) => {
+	await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.com', defaultCurrency: 'USD', createdAt: '2026-01-15T10:30:00Z' } }));
+	await page.route('**/api/categories', (route) => route.fulfill({ json: [{ id: 1, name: 'Groceries' }] }));
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { month: '2026-08', currencies: [], recentExpenses: [] } }));
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	const writes: unknown[] = [];
+	await page.route('**/api/expenses', (route) => {
+		const body = route.request().postDataJSON();
+		writes.push(body);
+		return route.fulfill({ json: { ...body, id: 1, amountMinor: '120', fractionDigits: 2 } });
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/');
+	const add = page.getByRole('navigation').getByRole('button', { name: 'Add expense' });
+	await add.click();
+	const sheet = page.getByRole('dialog', { name: 'New expense' });
+	const amount = sheet.getByLabel('Amount');
+	const title = sheet.getByLabel('What was it?');
+	const category = sheet.getByRole('button', { name: 'Groceries' });
+	const yesterday = sheet.getByRole('button', { name: 'Yesterday' });
+	const note = sheet.getByLabel('Note (optional)');
+	await expect(amount).toBeFocused();
+	await amount.fill('1.20');
+	await title.fill('Fruit');
+	await note.fill('Market');
+	await sheet.getByRole('button', { name: 'Save expense', exact: true }).click();
+	await expect(sheet.getByRole('alert')).toHaveText('Choose a category');
+	expect(writes).toEqual([]);
+	await category.click();
+	await yesterday.click();
+	await sheet.getByRole('button', { name: 'Save + another' }).click();
+	await expect(amount).toBeFocused();
+	await expect(amount).toHaveValue('');
+	await expect(title).toHaveValue('');
+	await expect(note).toHaveValue('');
+	await expect(category).toHaveAttribute('aria-pressed', 'true');
+	await expect(yesterday).toHaveAttribute('aria-pressed', 'true');
+	expect(writes).toEqual([expect.objectContaining({ amount: '1.20', title: 'Fruit', categoryId: 1, currency: 'USD', note: 'Market' })]);
+});

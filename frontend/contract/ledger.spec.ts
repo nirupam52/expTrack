@@ -41,8 +41,11 @@ type Draft = { title: string; amount: string; category: string; date: string; no
 async function fillExpense(page: Page, { title, amount, category, date, note }: Draft) {
 	await page.getByLabel('What was it?').fill(title);
 	await page.getByLabel('Amount', { exact: true }).fill(amount);
-	await page.getByRole('combobox', { name: /^Category\b/ }).selectOption({ label: category });
-	await page.getByLabel('Date', { exact: true }).fill(date);
+	const categoryButton = page.getByRole('button', { name: category, exact: true });
+	if (!(await categoryButton.isVisible())) await page.getByRole('button', { name: /^All \d+$/ }).click();
+	await categoryButton.click();
+	await page.getByRole('button', { name: /^(Pick date|\d{4}-\d{2}-\d{2})$/ }).click();
+	await page.getByLabel('Custom date', { exact: true }).fill(date);
 	await page.getByLabel('Note (optional)').fill(note);
 }
 
@@ -50,8 +53,7 @@ async function addExpense(page: Page, draft: Draft) {
 	await navigate(page, 'Add expense');
 	await fillExpense(page, draft);
 	await page.getByRole('button', { name: 'Save expense', exact: true }).click();
-	// The form clears its title only once the server has accepted and saved it.
-	await expect(page.getByLabel('What was it?')).toHaveValue('');
+	await expect(page.getByRole('dialog', { name: 'New expense' })).toBeHidden();
 }
 
 function expenseRow(page: Page, title: string) {
@@ -134,7 +136,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			await expect(page.getByLabel('Currency', { exact: true })).toHaveValue('JPY');
 
 			await secondary.getByRole('button', { name: 'Save expense', exact: true }).click();
-			await expect(secondary.getByLabel('What was it?')).toHaveValue('');
+			await expect(secondary.getByRole('dialog', { name: 'New expense' })).toBeHidden();
 			await navigate(secondary, 'History');
 			await expect(expenseRow(secondary, openDraft.title).getByText('$12.34', { exact: true })).toBeVisible();
 
