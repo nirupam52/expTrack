@@ -112,14 +112,14 @@ test('warns before discarding account changes when navigating', async ({ page })
 	await page.getByRole('textbox', { name: 'Currency' }).fill('EUR');
 
 	page.once('dialog', (dialog) => dialog.dismiss());
-	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard' }).click();
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Overview' }).click();
 	await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible();
 
 	page.once('dialog', async (dialog) => {
 		expect(dialog.message()).toContain('Discard the changes to your account settings?');
 		await dialog.accept();
 	});
-	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard' }).click();
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Overview' }).click();
 	await expect(page.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toBeVisible();
 });
 

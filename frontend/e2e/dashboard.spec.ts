@@ -36,6 +36,11 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 
 	const navigation = page.getByRole('navigation', { name: 'Main navigation' });
 	await expect(navigation).toHaveCSS('position', 'fixed');
+	const add = navigation.getByRole('button', { name: 'Add expense', exact: true });
+	await expect(add).toContainText('Add expense');
+	const addBox = await add.boundingBox();
+	expect(addBox!.width).toBeGreaterThanOrEqual(44);
+	expect(addBox!.height).toBeGreaterThanOrEqual(44);
 	const expense = page.locator('.recent-expenses li');
 	await expect(expense).toBeVisible();
 	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
