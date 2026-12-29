@@ -33,6 +33,7 @@
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
+	let accountFromHistory = false;
 	let savingCurrency = $state(false);
 	let savingPassword = $state(false);
 	let currencyError = $state('');
@@ -223,7 +224,7 @@
 	function openAccountSettings() {
 		if (view === 'account') return;
 		if (!canLeaveForm()) return;
-		if (view === 'history') history.leave();
+		accountFromHistory = view === 'history';
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -231,6 +232,13 @@
 		currencyError = '';
 		passwordError = '';
 		view = 'account';
+	}
+
+	function closeAccountSettings() {
+		if (!canLeaveForm()) return;
+		accountDirty = false;
+		view = accountFromHistory ? 'history' : 'dashboard';
+		void tick().then(() => profileTrigger?.focus());
 	}
 
 	async function saveDefaultCurrency(currency: string) {
@@ -390,7 +398,7 @@
 				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
 			</section>
 		{:else if view === 'account'}
-			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} />
+			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
 		{:else}
 			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}

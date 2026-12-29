@@ -350,6 +350,7 @@ for (const exit of ['sign out', 'change password']) {
 			await page.route('**/api/account/password', (route) => route.fulfill({ status: 204 }));
 			await profile.click();
 			await page.getByRole('menuitem', { name: 'Account settings' }).click();
+			await page.getByRole('button', { name: 'Change password' }).click();
 			await page.getByLabel('Current password').fill('old-password-1234');
 			await page.getByLabel('New password', { exact: true }).fill('fresh-password-5678');
 			await page.getByLabel('Confirm new password').fill('fresh-password-5678');

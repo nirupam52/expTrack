@@ -236,6 +236,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			try {
 				await expect(await initiatingSession.get(sessionPath)).toBeOK();
 				await openAccount(page);
+				await page.getByRole('button', { name: 'Change password', exact: true }).click();
 				await page.getByLabel('Current password', { exact: true }).fill(password);
 				await page.getByLabel('New password', { exact: true }).fill(newPassword);
 				await page.getByLabel('Confirm new password', { exact: true }).fill(newPassword);
