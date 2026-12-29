@@ -8,7 +8,7 @@ function navigation(page: Page) {
 	return page.getByRole('navigation', { name: 'Main navigation' });
 }
 
-async function navigate(page: Page, name: 'Dashboard' | 'Add expense' | 'History') {
+async function navigate(page: Page, name: 'Overview' | 'Add expense' | 'History') {
 	await navigation(page).getByRole('button', { name, exact: true }).click();
 }
 
@@ -24,7 +24,7 @@ async function enterCredentials(page: Page, email: string, password: string) {
 
 async function register(page: Page, email: string, password: string) {
 	await page.goto('/');
-	await page.getByRole('button', { name: 'Create an account', exact: true }).click();
+	await page.getByRole('tab', { name: 'Create account', exact: true }).click();
 	await enterCredentials(page, email, password);
 	await page.getByLabel('Default currency').fill('USD');
 	await page.getByRole('button', { name: 'Create account', exact: true }).click();
@@ -59,7 +59,7 @@ function expenseRow(page: Page, title: string) {
 }
 
 async function expectUsdTotal(page: Page, amount: string) {
-	await navigate(page, 'Dashboard');
+	await navigate(page, 'Overview');
 	const total = page.getByRole('region', { name: 'Total spending in USD' });
 	await expect(total.getByText(amount, { exact: true })).toBeVisible();
 }
