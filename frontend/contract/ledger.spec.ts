@@ -111,7 +111,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 		await navigate(page, 'History');
 		const row = expenseRow(page, market.title);
 		await expect(row.getByText('$90,071,992,547,409.93', { exact: true })).toBeVisible();
-		await expect(row).toContainText(`Groceries · ${market.date}`);
+		await expect(row).toContainText('Groceries');
 	});
 
 	const secondary = await browser.newPage({ baseURL, locale: 'en-US' });
@@ -146,7 +146,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 		});
 
 		await test.step('edit an expense without changing its recorded currency', async () => {
-			await expenseRow(page, market.title).getByRole('button', { name: 'Edit', exact: true }).click();
+			await expenseRow(page, market.title).getByRole('button', { name: new RegExp(market.title) }).click();
 			const editForm = page.getByRole('dialog', { name: 'Edit expense' });
 			await expect(editForm.getByText('USD · recorded', { exact: true })).toBeVisible();
 			await expect(page.getByLabel('Amount', { exact: true })).toHaveValue(market.amount);
@@ -154,7 +154,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			await page.getByRole('button', { name: 'Save changes', exact: true }).click();
 			const row = expenseRow(page, edited.title);
 			await expect(row.getByText('$90,071,992,547,409.97', { exact: true })).toBeVisible();
-			await expect(row).toContainText(`Transportation · ${edited.date}`);
+			await expect(row).toContainText('Transportation');
 			await expect(row).toContainText('Morning market');
 			await expectUsdTotal(page, '$90,071,992,547,410.17');
 		});
@@ -167,14 +167,14 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			await register(other, otherEmail, otherPassword);
 			await expect(other.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toBeVisible();
 			await navigate(other, 'History');
-			await expect(other.getByText('No expenses match these filters.')).toBeVisible();
+			await expect(other.getByText('No expenses yet.')).toBeVisible();
 		});
 
 		await test.step('filter history by note, category, and an inclusive date range', async () => {
 			await navigate(page, 'History');
 			const row = expenseRow(page, edited.title);
 			const parkingRow = expenseRow(page, parking.title);
-			const apply = page.getByRole('button', { name: 'Apply filters' });
+			const apply = page.getByRole('button', { name: 'Search', exact: true });
 			const empty = page.getByText('No expenses match these filters.');
 			await expect(parkingRow).toBeVisible();
 			await page.getByLabel('Search title or note').fill('MORNING MARKET');
@@ -182,21 +182,26 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			await expect(parkingRow).toHaveCount(0);
 			await expect(row).toBeVisible();
 
-			const category = page.getByRole('combobox', { name: /^Category\b/ });
-			await category.selectOption({ label: 'Groceries' });
-			await apply.click();
+			const filters = page.getByRole('group', { name: 'History filters' });
+			const categoryPicker = page.getByRole('dialog', { name: 'Category' });
+			await filters.getByRole('button', { name: 'All categories' }).click();
+			await categoryPicker.getByRole('button', { name: 'Groceries' }).click();
 			await expect(empty).toBeVisible();
-			await category.selectOption({ label: 'Transportation' });
-			await apply.click();
+			await filters.getByRole('button', { name: 'Groceries', exact: true }).click();
+			await categoryPicker.getByRole('button', { name: 'Transportation' }).click();
 			await expect(row).toBeVisible();
 
-			await page.getByLabel('From', { exact: true }).fill(parking.date);
-			await page.getByLabel('To', { exact: true }).fill(parking.date);
-			await apply.click();
+			async function filterDate(date: string) {
+				await filters.getByRole('button', { name: /^Dates:/ }).click();
+				const picker = page.getByRole('dialog', { name: 'Dates' });
+				await picker.getByRole('button', { name: 'Custom range' }).click();
+				await picker.getByLabel('From', { exact: true }).fill(date);
+				await picker.getByLabel('To', { exact: true }).fill(date);
+				await picker.getByRole('button', { name: 'Apply range' }).click();
+			}
+			await filterDate(parking.date);
 			await expect(empty).toBeVisible();
-			await page.getByLabel('From', { exact: true }).fill(edited.date);
-			await page.getByLabel('To', { exact: true }).fill(edited.date);
-			await apply.click();
+			await filterDate(edited.date);
 			await expect(row).toBeVisible();
 		});
 

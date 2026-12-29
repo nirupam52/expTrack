@@ -66,7 +66,7 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
-	await expect(page.getByRole('heading', { name: 'Expense history' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
 	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
@@ -133,12 +133,12 @@ test('opens filtered history from a dashboard category with currency prefill', a
 	await page.goto('/');
 	await page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' }).click();
 
-	await expect(page.getByRole('heading', { name: 'Expense history' })).toBeVisible();
-	await expect(page.getByRole('combobox', { name: 'Category' })).toHaveValue('1');
-	await expect(page.getByRole('textbox', { name: 'Currency' })).toHaveValue('USD');
-	await expect(page.getByText('USD - 1 shown')).toBeVisible();
-	await expect(page.getByRole('textbox', { name: 'From' })).toHaveValue('2026-08-01');
-	await expect(page.getByRole('textbox', { name: 'To' })).toHaveValue('2026-08-31');
+	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+	const filters = page.getByRole('group', { name: 'History filters' });
+	await expect(filters.getByRole('button', { name: 'Groceries', exact: true })).toBeVisible();
+	await expect(filters.getByRole('button', { name: 'USD', exact: true })).toBeVisible();
+	await expect(filters.getByRole('button', { name: /Dates: Aug/ })).toContainText('2026');
+	await expect(page.getByRole('button', { name: /Market/ })).toBeVisible();
 });
 
 test('normalises and clears history currency filters', async ({ page }) => {
@@ -151,31 +151,23 @@ test('normalises and clears history currency filters', async ({ page }) => {
 	});
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
 
-	await page.setViewportSize({ width: 560, height: 844 });
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
 
-	const category = page.getByRole('combobox', { name: 'Category' });
-	const currency = page.getByRole('textbox', { name: 'Currency' });
-	const from = page.getByRole('textbox', { name: 'From' });
-	const to = page.getByRole('textbox', { name: 'To' });
-	const [categoryBox, currencyBox, fromBox, toBox] = await Promise.all([category.boundingBox(), currency.boundingBox(), from.boundingBox(), to.boundingBox()]);
-	expect(categoryBox).not.toBeNull();
-	expect(currencyBox).not.toBeNull();
-	expect(fromBox).not.toBeNull();
-	expect(toBox).not.toBeNull();
-	expect(categoryBox!.y).toBe(currencyBox!.y);
-	expect(fromBox!.y).toBe(toBox!.y);
-	expect(fromBox!.y).toBeGreaterThan(categoryBox!.y);
-
-	await currency.fill(' usd ');
-	await page.getByRole('button', { name: 'Apply filters' }).click();
+	const filters = page.getByRole('group', { name: 'History filters' });
+	const currencies = filters.getByRole('button', { name: 'All currencies' });
+	await currencies.click();
+	const picker = page.getByRole('dialog', { name: 'Currency' });
+	await picker.getByRole('textbox', { name: 'Currency code' }).fill('usd');
+	await picker.getByRole('button', { name: 'Apply currency' }).click();
 	await expect.poll(() => historyCurrencies).toEqual([null, 'USD']);
-	await expect(currency).toHaveValue('USD');
+	await expect(filters.getByRole('button', { name: 'USD', exact: true })).toBeVisible();
+	expect(await filters.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 
-	await page.getByRole('button', { name: 'Clear filters' }).click();
+	await filters.getByRole('button', { name: 'Clear currency filter' }).click();
 	await expect.poll(() => historyCurrencies).toEqual([null, 'USD', null]);
-	await expect(currency).toHaveValue('');
+	await expect(currencies).toBeFocused();
 });
 
 test('keeps applied history filters after editing an expense', async ({ page }) => {
@@ -198,11 +190,11 @@ test('keeps applied history filters after editing an expense', async ({ page }) 
 
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
-	const search = page.getByRole('textbox', { name: 'Search title or note' });
+	const search = page.getByRole('searchbox', { name: 'Search title or note' });
 	const loadMore = page.getByRole('button', { name: 'Load more' });
 	const marketRow = page.getByRole('listitem').filter({ has: page.getByText('Market', { exact: true }) });
 	await search.fill('Market');
-	await page.getByRole('button', { name: 'Apply filters' }).click();
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
 
 	for (const action of ['Close expense sheet', 'Save changes']) {
 		await search.fill('unapplied draft');
@@ -210,7 +202,7 @@ test('keeps applied history filters after editing an expense', async ({ page }) 
 		await expect(page.getByText('Older market')).toBeVisible();
 		await expect(marketRow).toBeVisible();
 		await expect(loadMore).toBeHidden();
-		await marketRow.getByRole('button', { name: 'Edit' }).click();
+		await marketRow.getByRole('button', { name: /Market/ }).click();
 		await page.getByRole('button', { name: action, exact: true }).click();
 
 		await expect(search).toHaveValue('Market');
@@ -239,11 +231,11 @@ test('reopens History with blank filters and no old rows while page one loads', 
 
 	await page.goto('/');
 	const history = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' });
-	const search = page.getByRole('textbox', { name: 'Search title or note' });
+	const search = page.getByRole('searchbox', { name: 'Search title or note' });
 	await history.click();
 	await search.fill('Market');
-	await page.getByRole('button', { name: 'Apply filters' }).click();
-	await expect(page.getByRole('button', { name: 'Apply filters' })).toBeEnabled();
+	await page.getByRole('button', { name: 'Search', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Search', exact: true })).toBeEnabled();
 	await expect(page.getByText('Market', { exact: true })).toBeVisible();
 	await search.fill('unapplied draft');
 
@@ -335,8 +327,8 @@ for (const exit of ['sign out', 'change password']) {
 
 		await page.goto('/');
 		const history = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' });
-		const search = page.getByRole('textbox', { name: 'Search title or note' });
-		const apply = page.getByRole('button', { name: 'Apply filters' });
+		const search = page.getByRole('searchbox', { name: 'Search title or note' });
+		const apply = page.getByRole('button', { name: 'Search', exact: true });
 		const profile = page.getByRole('button', { name: 'Profile' });
 		await history.click();
 		await search.fill('Market');
