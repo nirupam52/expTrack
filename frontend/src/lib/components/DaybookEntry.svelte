@@ -41,6 +41,11 @@
 
 	const current = today();
 	const prior = previousDay(current);
+	const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+	const datedYearFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+	let customDate = $derived(draft.date && draft.date !== current && draft.date !== prior
+		? (draft.date.slice(0, 4) === current.slice(0, 4) ? dateFormat : datedYearFormat).format(new Date(draft.date))
+		: '');
 	const placeholder = $derived(fractionDigits ? `0.${'0'.repeat(fractionDigits)}` : '0');
 	const quickCategories = $derived.by(() => {
 		const quick: Category[] = [];
@@ -124,7 +129,7 @@
 {#snippet categoryChip(category: Category)}
 	<button type="button" class="chip" aria-pressed={draft.categoryId === category.id}
 		disabled={busy} onclick={() => selectCategory(category.id)}>
-		{#if draft.categoryId === category.id}<span aria-hidden="true">✓ </span>{/if}{category.name}
+		{#if draft.categoryId === category.id}<span aria-hidden="true">✓&nbsp;</span>{/if}{category.name}
 	</button>
 {/snippet}
 
@@ -177,8 +182,8 @@
 			<button type="button" class="chip" aria-pressed={draft.date === current} disabled={busy} onclick={() => chooseDate(current)}>Today</button>
 			<button type="button" class="chip" aria-pressed={draft.date === prior} disabled={busy} onclick={() => chooseDate(prior)}>Yesterday</button>
 			<button type="button" class="chip more" bind:this={dateTrigger} aria-expanded={showDate || !draft.date} aria-controls={`${id}-custom-date`}
-				disabled={busy} onclick={toggleDate}>
-				{draft.date && draft.date !== current && draft.date !== prior ? draft.date : 'Pick date'} <span aria-hidden="true">▾</span>
+				aria-label={customDate ? `Pick date: ${customDate}` : undefined} disabled={busy} onclick={toggleDate}>
+				{customDate || 'Pick date'} <span aria-hidden="true">▾</span>
 			</button>
 		</div>
 		<div id={`${id}-custom-date`} hidden={!showDate && !!draft.date}>

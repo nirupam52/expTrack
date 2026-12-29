@@ -82,19 +82,19 @@
 	<div class="ledger-filters" aria-label="History filters" role="group">
 		<div class="chip" class:applied={Boolean(filters.from)}>
 			<button type="button" aria-label={`Dates: ${filters.from ? datesLabel : 'All time'}`} aria-haspopup="dialog" onclick={() => openPicker('Dates')}>
-				{datesLabel}{#if !filters.from} <span aria-hidden="true">▾</span>{/if}
+				{datesLabel}{#if !filters.from}<span aria-hidden="true">&nbsp;▾</span>{/if}
 			</button>
 			{#if filters.from}<button type="button" class="remove-chip" aria-label="Clear date filter" onclick={(event) => clearChip(event, () => void history.setDates('', ''))}>×</button>{/if}
 		</div>
 		<div class="chip" class:applied={filters.categoryId !== null}>
 			<button type="button" aria-haspopup="dialog" onclick={() => openPicker('Category')}>
-				{#if filters.categoryId !== null}{categoryNames.get(filters.categoryId) ?? 'Unknown category'}{:else}All categories <span aria-hidden="true">▾</span>{/if}
+				{#if filters.categoryId !== null}{categoryNames.get(filters.categoryId) ?? 'Unknown category'}{:else}All categories<span aria-hidden="true">&nbsp;▾</span>{/if}
 			</button>
 			{#if filters.categoryId !== null}<button type="button" class="remove-chip" aria-label="Clear category filter" onclick={(event) => clearChip(event, () => void history.setCategory(null))}>×</button>{/if}
 		</div>
 		<div class="chip" class:applied={Boolean(filters.currency)}>
 			<button type="button" aria-haspopup="dialog" onclick={() => openPicker('Currency')}>
-				{#if filters.currency}{filters.currency}{:else}All currencies <span aria-hidden="true">▾</span>{/if}
+				{#if filters.currency}{filters.currency}{:else}All currencies<span aria-hidden="true">&nbsp;▾</span>{/if}
 			</button>
 			{#if filters.currency}<button type="button" class="remove-chip" aria-label="Clear currency filter" onclick={(event) => clearChip(event, () => void history.setCurrency(''))}>×</button>{/if}
 		</div>
@@ -113,7 +113,7 @@
 				<li class="ledger-row">
 					<button class="row-edit" type="button" data-expense-id={expense.id} onclick={(event) => onEdit(expense, event.currentTarget)}>
 						<span class="badge" aria-hidden="true">{name.slice(0, 2).toUpperCase()}</span>
-						<span class="row-copy"><strong>{expense.title}</strong><span class="metadata">{name}{#if expense.note} · {expense.note}{/if}</span></span>
+						<span class="row-copy"><strong>{expense.title}</strong><span class="metadata">{expense.note ? `${name} · ${expense.note}` : name}</span></span>
 						<b>{formatCurrency(expense)}</b><span class="chevron" aria-hidden="true">›</span>
 					</button>
 				</li>

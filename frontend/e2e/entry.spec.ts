@@ -97,6 +97,7 @@ for (const [currency, digits] of [['IRR', 2], ['KWD', 3]] as const) {
 		await sheet.getByRole('button', { name: 'Groceries' }).click();
 		await sheet.getByRole('button', { name: 'Pick date' }).click();
 		await sheet.getByLabel('Custom date').fill('2000-01-01');
+		await expect(sheet.getByRole('button', { name: 'Pick date: Jan 1, 2000' })).toContainText('Jan 1, 2000');
 		await sheet.getByRole('button', { name: 'Save expense', exact: true }).click();
 		await expect(page.getByRole('status')).toContainText('Saved “Old expense”');
 		await expect(add).toBeFocused();

@@ -56,7 +56,7 @@
 <dialog bind:this={dialog} role="alertdialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} oncancel={cancel} onkeydown={keepTabInDialog}>
 	<h2 id={`${id}-title`}>Delete “{expense.title}”?</h2>
 	<p id={`${id}-description`}>
-		{formatCurrency(expense)}{#if category} · {category}{/if} · {dateFormat.format(new Date(expense.date))}.
+		{[formatCurrency(expense), category, dateFormat.format(new Date(expense.date))].filter(Boolean).join(' · ')}.
 		This permanently removes the expense and cannot be undone.
 	</p>
 	<p class="message" role="alert">

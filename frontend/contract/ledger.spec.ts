@@ -44,7 +44,7 @@ async function fillExpense(page: Page, { title, amount, category, date, note }: 
 	const categoryButton = page.getByRole('button', { name: category, exact: true });
 	if (!(await categoryButton.isVisible())) await page.getByRole('button', { name: /^All \d+$/ }).click();
 	await categoryButton.click();
-	await page.getByRole('button', { name: /^(Pick date|\d{4}-\d{2}-\d{2})$/ }).click();
+	await page.getByRole('button', { name: /^Pick date/ }).click();
 	await page.getByLabel('Custom date', { exact: true }).fill(date);
 	await page.getByLabel('Note (optional)').fill(note);
 }
