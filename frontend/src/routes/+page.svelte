@@ -523,7 +523,7 @@
 			{#if entry}
 				<DaybookEntry formId="expense-entry" {categories} bind:draft={() => entry!, (draft) => entry = draft}
 					editing={!!editing} {fractionDigits} {quickCategoryIds} busy={submitting}
-					amountError={error} status={entryStatus} onDirty={() => formDirty = true} onSave={saveEntry}>
+					amountError={error} status={entryStatus} onDirty={() => { formDirty = true; error = ''; }} onSave={saveEntry}>
 					{#snippet recovery()}
 						{#if saveUnknown}
 							<div>

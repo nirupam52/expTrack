@@ -22,6 +22,12 @@ test('requires a category and keeps only category, date and currency for the nex
 	const yesterday = sheet.getByRole('button', { name: 'Yesterday' });
 	const note = sheet.getByLabel('Note (optional)');
 	await expect(amount).toBeFocused();
+	const save = sheet.getByRole('button', { name: 'Save expense', exact: true });
+	await save.click();
+	await expect(sheet.getByRole('alert').filter({ hasText: 'Enter an amount.' })).toBeVisible();
+	await expect(sheet.getByRole('alert').filter({ hasText: 'Choose a category' })).toBeVisible();
+	await expect(amount).toBeFocused();
+	expect(writes).toEqual([]);
 	await amount.fill('1.20');
 	await title.fill('Fruit');
 	await note.fill('Market');

@@ -23,11 +23,20 @@
 
 	const id = $props.id();
 	let amountInput: HTMLInputElement;
+	let titleInput: HTMLInputElement;
+	let noteInput: HTMLInputElement;
+	let dateTrigger: HTMLButtonElement;
 	let categoryTrigger: HTMLButtonElement;
 	let dateInput: HTMLInputElement | undefined = $state();
 	let showAll = $state(false);
 	let showDate = $state(false);
-	let missingCategory = $state(false);
+	let checked = $state(false);
+	let serverField = $derived(/^(Title|Category|Date|Note)\b/.exec(amountError)?.[1] ?? 'Amount');
+	let amountMessage = $derived(checked && !draft.amount.trim() ? 'Enter an amount.' : serverField === 'Amount' ? amountError : '');
+	let titleMessage = $derived(checked && !draft.title.trim() ? 'Enter a title.' : serverField === 'Title' ? amountError : '');
+	let categoryMessage = $derived(checked && draft.categoryId === null ? 'Choose a category' : serverField === 'Category' ? amountError : '');
+	let dateMessage = $derived(checked && !draft.date ? 'Choose a date.' : serverField === 'Date' ? amountError : '');
+	let noteMessage = $derived(serverField === 'Note' ? amountError : '');
 	let saving = false;
 
 	const current = today();
@@ -49,12 +58,14 @@
 	);
 
 	$effect(() => {
-		if (amountError && !busy) amountInput.focus();
+		if (!amountError || busy) return;
+		const field = serverField === 'Title' ? titleInput : serverField === 'Category' ? categoryTrigger :
+			serverField === 'Date' ? dateInput ?? dateTrigger : serverField === 'Note' ? noteInput : amountInput;
+		field?.focus();
 	});
 
 	function selectCategory(categoryId: number) {
 		draft.categoryId = categoryId;
-		missingCategory = false;
 		if (showAll) {
 			showAll = false;
 			categoryTrigger.focus();
@@ -85,12 +96,15 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy || saving) return;
-		if (draft.categoryId === null) {
-			missingCategory = true;
+		checked = true;
+		const invalid = !draft.amount.trim() ? amountInput : !draft.title.trim() ? titleInput :
+			draft.categoryId === null ? categoryTrigger : !draft.date ? dateInput ?? dateTrigger : undefined;
+		if (invalid) {
 			await tick();
-			categoryTrigger.focus();
+			invalid.focus();
 			return;
 		}
+		checked = false;
 		const another = !editing && (event.submitter as HTMLButtonElement | null)?.value === 'another';
 		saving = true;
 		try {
@@ -114,7 +128,7 @@
 	</button>
 {/snippet}
 
-<form id={formId} class="form-stack" oninput={onDirty} onsubmit={submit} aria-busy={busy}>
+<form id={formId} class="form-stack" novalidate oninput={onDirty} onsubmit={submit} aria-busy={busy}>
 	{#if recovery}{@render recovery()}{/if}
 	{#if status}<p class="status-note" role="status">{status}</p>{/if}
 
@@ -123,19 +137,21 @@
 		<div class="amount-row">
 			<input id={`${id}-amount`} class="amount" type="text" inputmode="decimal" autocomplete="off"
 				data-sheet-initial-focus bind:this={amountInput} bind:value={draft.amount} {placeholder}
-				aria-invalid={!!amountError} aria-describedby={amountError ? `${id}-amount-error` : undefined}
+				aria-invalid={!!amountMessage} aria-describedby={amountMessage ? `${id}-amount-error` : undefined}
 				disabled={busy} required />
 			<span class="currency">{draft.currency} · {editing ? 'recorded' : 'captured'}</span>
 		</div>
-		{#if amountError}<p class="entry-error" id={`${id}-amount-error`} role="alert">{amountError}</p>{/if}
+		{#if amountMessage}<p class="entry-error" id={`${id}-amount-error`} role="alert">{amountMessage}</p>{/if}
 	</div>
 
 	<label class="field">
 		What was it?
-		<input bind:value={draft.title} maxlength="120" placeholder="Coffee" autocomplete="off" disabled={busy} required />
+		<input bind:this={titleInput} bind:value={draft.title} maxlength="120" placeholder="Coffee" autocomplete="off" disabled={busy} required
+			aria-invalid={!!titleMessage} aria-describedby={titleMessage ? `${id}-title-error` : undefined} />
 	</label>
+	{#if titleMessage}<p class="entry-error" id={`${id}-title-error`} role="alert">{titleMessage}</p>{/if}
 
-	<fieldset class="entry-group" aria-describedby={missingCategory ? `${id}-category-error` : undefined}>
+	<fieldset class="entry-group" aria-describedby={categoryMessage ? `${id}-category-error` : undefined}>
 		<legend>Category <span>· required</span></legend>
 		<div class="chips">
 			{#if !showAll}
@@ -152,15 +168,15 @@
 				{#each categories as category (category.id)}{@render categoryChip(category)}{/each}
 			{/if}
 		</div>
-		{#if missingCategory}<p class="entry-error" id={`${id}-category-error`} role="alert">Choose a category</p>{/if}
+		{#if categoryMessage}<p class="entry-error" id={`${id}-category-error`} role="alert">{categoryMessage}</p>{/if}
 	</fieldset>
 
-	<fieldset class="entry-group">
+	<fieldset class="entry-group" aria-describedby={dateMessage ? `${id}-date-error` : undefined}>
 		<legend>Date</legend>
 		<div class="chips">
 			<button type="button" class="chip" aria-pressed={draft.date === current} disabled={busy} onclick={() => chooseDate(current)}>Today</button>
 			<button type="button" class="chip" aria-pressed={draft.date === prior} disabled={busy} onclick={() => chooseDate(prior)}>Yesterday</button>
-			<button type="button" class="chip more" aria-expanded={showDate || !draft.date} aria-controls={`${id}-custom-date`}
+			<button type="button" class="chip more" bind:this={dateTrigger} aria-expanded={showDate || !draft.date} aria-controls={`${id}-custom-date`}
 				disabled={busy} onclick={toggleDate}>
 				{draft.date && draft.date !== current && draft.date !== prior ? draft.date : 'Pick date'} <span aria-hidden="true">▾</span>
 			</button>
@@ -173,12 +189,15 @@
 				</label>
 			{/if}
 		</div>
+		{#if dateMessage}<p class="entry-error" id={`${id}-date-error`} role="alert">{dateMessage}</p>{/if}
 	</fieldset>
 
 	<label class="field">
 		<span><strong>Note</strong> (optional)</span>
-		<input bind:value={draft.note} maxlength="500" placeholder="Anything useful" disabled={busy} />
+		<input bind:this={noteInput} bind:value={draft.note} maxlength="500" placeholder="Anything useful" disabled={busy}
+			aria-invalid={!!noteMessage} aria-describedby={noteMessage ? `${id}-note-error` : undefined} />
 	</label>
+	{#if noteMessage}<p class="entry-error" id={`${id}-note-error`} role="alert">{noteMessage}</p>{/if}
 
 </form>
 
