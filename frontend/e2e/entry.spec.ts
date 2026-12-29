@@ -40,6 +40,44 @@ test('requires a category and keeps only category, date and currency for the nex
 	expect(writes).toEqual([expect.objectContaining({ amount: '1.20', title: 'Fruit', categoryId: 1, currency: 'USD', note: 'Market' })]);
 });
 
+for (const [currency, digits] of [['IRR', 2], ['KWD', 3]] as const) {
+	test(`uses server precision hints for ${currency} without rounding a backdated save`, async ({ page }) => {
+		const recent = { id: 1, title: 'Recent expense', date: '2026-08-17', categoryId: 1, amountMinor: '1200', currency, fractionDigits: digits, note: null };
+		await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.com', defaultCurrency: currency, createdAt: '2026-01-15T10:30:00Z' } }));
+		await page.route('**/api/categories', (route) => route.fulfill({ json: [{ id: 1, name: 'Groceries' }] }));
+		await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { month: '2026-08', currencies: [], recentExpenses: [recent] } }));
+		await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+		await page.route('**/api/expenses', (route) => {
+			const draft = route.request().postDataJSON();
+			expect(draft.amount).toBe('12.0');
+			expect(draft.date).toBe('2000-01-01');
+			return route.fulfill({ json: { ...recent, id: 2, title: draft.title, date: draft.date, amountMinor: `${12 * 10 ** digits}` } });
+		});
+		await page.goto('/');
+		const latest = page.getByRole('button', { name: 'Edit Recent expense' });
+		await latest.click();
+		const edit = page.getByRole('dialog', { name: 'Edit expense' });
+		const placeholder = `0.${'0'.repeat(digits)}`;
+		await expect(edit.getByLabel('Amount')).toHaveAttribute('placeholder', placeholder);
+		await edit.getByRole('button', { name: 'Close expense sheet' }).click();
+		await expect(latest).toBeFocused();
+
+		const add = page.getByRole('navigation').getByRole('button', { name: 'Add expense' });
+		await add.click();
+		const sheet = page.getByRole('dialog', { name: 'New expense' });
+		await expect(sheet.getByLabel('Amount')).toHaveAttribute('placeholder', placeholder);
+		await sheet.getByLabel('Amount').fill('12.0');
+		await sheet.getByLabel('What was it?').fill('Old expense');
+		await sheet.getByRole('button', { name: 'Groceries' }).click();
+		await sheet.getByRole('button', { name: 'Pick date' }).click();
+		await sheet.getByLabel('Custom date').fill('2000-01-01');
+		await sheet.getByRole('button', { name: 'Save expense', exact: true }).click();
+		await expect(page.getByRole('status')).toContainText('Saved “Old expense”');
+		await expect(add).toBeFocused();
+		await expect(latest).toBeVisible();
+	});
+}
+
 for (const failure of [400, 500, 502, 503, 504, 'abort'] as const) {
 	test(`keeps a draft after a ${failure} save failure`, async ({ page }) => {
 		await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.com', defaultCurrency: 'JPY', createdAt: '2026-01-15T10:30:00Z' } }));

@@ -2,7 +2,7 @@
 	import { flushSync, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { HttpError } from '$lib/api/client';
-	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft } from '$lib/api/types';
+	import type { AccountPasswords, AuthSubmission, Dashboard as DashboardData, Expense, ExpenseDraft } from '$lib/api/types';
 	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
 	import { ledger } from '$lib/state/ledger.svelte';
@@ -35,7 +35,14 @@
 	let editing = $state<Expense | null>(null);
 	let sheet = $state<ExpenseSheet>();
 	let entry = $state<ExpenseDraft | null>(null);
-	let dashboardVersion = $state(0);
+	let dashboard = $state<Dashboard>();
+	let dashboardData = $state.raw<DashboardData | null>(null);
+	let drill = $state.raw<{ title: string; scroll: number; trigger: HTMLButtonElement } | null>(null);
+	const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' });
+	let hint = $derived(dashboardData?.currencies.find((item) => item.currency === entry?.currency));
+	let quickCategoryIds = $derived(hint?.categories.slice(0, 4).map((category) => category.categoryId));
+	let fractionDigits = $derived(editing?.fractionDigits ?? hint?.fractionDigits ??
+		dashboardData?.recentExpenses.find((expense) => expense.currency === entry?.currency)?.fractionDigits);
 	let saveUnknown = $state(false);
 	let entryStatus = $state('');
 	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
@@ -121,7 +128,7 @@
 					});
 				}
 			}
-			if (view === 'dashboard') dashboardVersion++;
+			void dashboard?.load();
 			return true;
 		} catch (cause) {
 			if (isBadRequest(cause)) error = cause.detail || 'Check the amount and other expense details.';
@@ -165,6 +172,8 @@
 		try {
 			await sessionStore.signOut();
 			history.release();
+			drill = null;
+			dashboardData = null;
 			suspended = null;
 			toast = null;
 			editing = null;
@@ -188,11 +197,29 @@
 	}
 
 	function viewHistory() {
-		if (enterHistory()) void history.open();
+		if (!enterHistory()) return;
+		drill = null;
+		void history.open();
+		window.scrollTo(0, 0);
 	}
 
-	function viewCategoryHistory(categoryId: number, month: string, currency: string) {
-		if (enterHistory()) void history.drillDown(categoryId, month, currency);
+	function viewCategoryHistory(categoryId: number, month: string, currency: string, trigger: HTMLButtonElement) {
+		const scroll = window.scrollY;
+		if (!enterHistory()) return;
+		const name = categories.find((category) => category.id === categoryId)?.name ?? 'History';
+		drill = { title: `${name} · ${monthName.format(new Date(`${month}-01T00:00:00Z`))}`, scroll, trigger };
+		void history.drillDown(categoryId, month, currency);
+		void tick().then(() => document.getElementById('history-title')?.focus());
+	}
+
+	async function returnToOverview() {
+		const previous = drill;
+		viewDashboard();
+		await tick();
+		if (previous) {
+			previous.trigger.focus({ preventScroll: true });
+			window.scrollTo(0, previous.scroll);
+		}
 	}
 
 	function editExpense(expense: Expense, trigger?: HTMLElement) {
@@ -276,6 +303,7 @@
 
 	function viewDashboard() {
 		if (!canLeaveForm()) return;
+		drill = null;
 		toast = null;
 		if (view === 'history') history.leave();
 		editing = null;
@@ -332,6 +360,8 @@
 		try {
 			await sessionStore.changePassword(passwords);
 			history.release();
+			drill = null;
+			dashboardData = null;
 			suspended = null;
 			toast = null;
 			view = 'dashboard';
@@ -461,17 +491,21 @@
 	{:else if !session}
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
 	{:else}
-		{#if view === 'dashboard'}
-			{#key dashboardVersion}<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />{/key}
-		{:else if view === 'account'}
+		{#if view === 'dashboard' || drill}
+			<div hidden={view !== 'dashboard'}>
+				<Dashboard bind:this={dashboard} onAddExpense={startAddExpense} onEditExpense={editExpense}
+					onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} onLoaded={(data) => dashboardData = data} />
+			</div>
+		{/if}
+		{#if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
-		{:else}
-			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
+		{:else if view === 'history'}
+			<ExpenseHistory {history} title={drill?.title} onBack={drill ? returnToOverview : undefined} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}
 		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
 			{#if entry}
 				<DaybookEntry {categories} bind:draft={() => entry!, (draft) => entry = draft}
-					editing={!!editing} fractionDigits={editing?.fractionDigits} busy={submitting}
+					editing={!!editing} {fractionDigits} {quickCategoryIds} busy={submitting}
 					amountError={error} status={entryStatus} onDirty={() => formDirty = true} onSave={saveEntry}>
 					{#snippet recovery()}
 						{#if saveUnknown}

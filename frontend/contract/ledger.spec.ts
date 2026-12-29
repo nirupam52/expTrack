@@ -165,7 +165,7 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			expect(await session.json()).toMatchObject({ email, defaultCurrency: 'JPY' });
 
 			await register(other, otherEmail, otherPassword);
-			await expect(other.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toBeVisible();
+			await expect(other.getByRole('heading', { name: 'Add your first expense to see where it goes.' })).toBeVisible();
 			await navigate(other, 'History');
 			await expect(other.getByText('No expenses yet.')).toBeVisible();
 		});

@@ -4,77 +4,75 @@
 
 	type CategoryRow = { category: { categoryId: number; amountMinor: string }; share: number };
 
+	// Indexed by the fixed API category IDs, so colors survive sorting and currency changes.
+	const swatches: Record<number, string> = {
+		1: '#7d8fb8', 2: '#62b9bd', 3: '#c0674f', 4: '#9a8054',
+		5: '#d5839b', 6: '#7fae95', 7: '#b48ab0', 8: '#34785f',
+		9: '#725ab0', 10: '#a59d8c', 11: '#e7a47b', 12: '#be6eb5',
+		13: '#6caa5c', 14: '#d6b45a', 15: '#4d9bdf', 16: '#c36075',
+	};
+
 	let { month, monthLabel, currency, names, shares, onViewCategory }: {
 		month: string;
 		monthLabel: string;
 		currency: Dashboard['currencies'][number];
 		names: Map<number, string>;
 		shares: CategoryRow[];
-		onViewCategory: (categoryId: number, month: string, currency: string) => void;
+		onViewCategory: (categoryId: number, month: string, currency: string, trigger: HTMLButtonElement) => void;
 	} = $props();
-	let currencyLabel = $derived(currency.currency);
 </script>
 
 <section class="breakdown" aria-labelledby="breakdown-title">
-	<h2 id="breakdown-title">Where it went</h2>
-	<div class="spending-ribbon" aria-label="Category shares">
-		{#each shares as item (item.category.categoryId)}<span style:--amount={item.category.amountMinor}></span>{/each}
+	<h2 id="breakdown-title">Where it went · {currency.currency}</h2>
+	<div class="spending-ribbon" aria-hidden="true">
+		{#each shares as { category } (category.categoryId)}
+			<span style:--amount={category.amountMinor} style:--category-color={swatches[category.categoryId]}></span>
+		{/each}
 	</div>
 	<ul class="category-list">
-		{#each shares as item (item.category.categoryId)}
-			<li><button aria-label={`View ${names.get(item.category.categoryId) ?? 'Unknown category'} expenses for ${monthLabel} in ${currencyLabel}`} onclick={() => onViewCategory(item.category.categoryId, month, currencyLabel)}><span>{names.get(item.category.categoryId) ?? 'Unknown category'} <b aria-hidden="true">&gt;</b></span><strong>{formatCurrency({ amountMinor: item.category.amountMinor, currency: currencyLabel, fractionDigits: currency.fractionDigits })}</strong><em>{item.share}%</em></button></li>
+		{#each shares as { category, share } (category.categoryId)}
+			{@const name = names.get(category.categoryId) ?? 'Unknown category'}
+			<li style:--category-color={swatches[category.categoryId]}>
+				<button aria-label={`View ${name} expenses for ${monthLabel} in ${currency.currency}`} onclick={(event) => onViewCategory(category.categoryId, month, currency.currency, event.currentTarget)}>
+					<span class="category-name">{name}</span>
+					<strong>{formatCurrency({ amountMinor: category.amountMinor, currency: currency.currency, fractionDigits: currency.fractionDigits })}</strong>
+					<span class="share">{share}%</span>
+					<span class="chevron" aria-hidden="true">›</span>
+				</button>
+			</li>
 		{/each}
 	</ul>
 </section>
 
 <style>
-	.breakdown {
-		display: grid;
-		gap: 1rem;
+	#breakdown-title {
+		font-size: .9375rem;
+		font-weight: 700;
+		letter-spacing: normal;
+		margin: 0 0 .625rem;
 	}
 
 	.spending-ribbon {
+		border-radius: 999px;
 		display: flex;
-		height: .65rem;
+		gap: 2px;
+		height: .5rem;
 		overflow: hidden;
 	}
 
-	.spending-ribbon span,
-	.category-list li {
-		--category-color: var(--color-primary);
-	}
-
 	.spending-ribbon span {
-		background: var(--category-color);
+		background: var(--category-color, var(--color-accent));
 		flex: var(--amount) 1 0;
 	}
 
-	.spending-ribbon span:nth-child(2),
-	.category-list li:nth-child(2) {
-		--category-color: var(--color-focus);
-	}
-
-	.spending-ribbon span:nth-child(3),
-	.category-list li:nth-child(3) {
-		--category-color: #f3a553;
-	}
-
-	.spending-ribbon span:nth-child(4),
-	.category-list li:nth-child(4) {
-		--category-color: #de8ee8;
-	}
-
-	.spending-ribbon span:nth-child(n + 5),
-	.category-list li:nth-child(n + 5) {
-		--category-color: var(--color-muted);
-	}
-
 	.category-list {
-		display: grid;
-		gap: .12rem;
 		list-style: none;
-		margin: 0;
+		margin: .25rem 0 0;
 		padding: 0;
+	}
+
+	.category-list li {
+		border-bottom: 1px solid var(--color-border);
 	}
 
 	.category-list button {
@@ -84,57 +82,45 @@
 		color: var(--color-text);
 		cursor: pointer;
 		display: grid;
-		font: inherit;
-		gap: .75rem;
-		grid-template-columns: 1fr auto auto;
+		font-size: .875rem;
+		gap: clamp(.25rem, 2vw, .625rem);
+		grid-template-columns: .625rem minmax(0, 1fr) fit-content(50%) 2rem .5rem;
 		min-height: 2.75rem;
-		padding: .55rem 0;
+		padding: .375rem 0;
 		text-align: left;
 		width: 100%;
 	}
 
-	.category-list button:hover span,
-	.category-list button:focus-visible span {
-		color: var(--color-accent);
-	}
-
-	.category-list span {
-		align-items: center;
-		display: flex;
-		font-size: .9rem;
-		font-weight: 700;
-		gap: .4rem;
-	}
-
-	.category-list span::before {
-		background: var(--category-color);
+	.category-list button::before {
+		background: var(--category-color, var(--color-accent));
+		border-radius: 3px;
 		content: '';
-		flex: 0 0 .55rem;
-		height: .55rem;
+		height: .625rem;
 	}
 
-	.category-list span b {
-		color: var(--color-focus);
-		font-size: 1.35rem;
-		line-height: .5;
-		margin-left: .15rem;
+	.category-name,
+	.category-list strong {
+		overflow-wrap: anywhere;
 	}
 
-	.category-list strong,
-	.category-list em {
-		font-size: .84rem;
-		font-style: normal;
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
+	.category-list button:hover .category-name,
+	.category-list button:focus-visible .category-name {
+		text-decoration: underline;
 	}
 
 	.category-list strong {
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-variant-numeric: tabular-nums;
+		font-weight: 600;
+		text-align: end;
 	}
 
-	.category-list em {
-		color: #b8cac6;
-		min-width: 2.25rem;
-		text-align: right;
+	.share,
+	.chevron {
+		color: var(--color-muted);
+		text-align: end;
+	}
+
+	.share {
+		font-size: .75rem;
 	}
 </style>

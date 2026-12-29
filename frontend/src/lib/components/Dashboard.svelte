@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import type { Dashboard } from '$lib/api/types';
+	import { onDestroy, onMount } from 'svelte';
+	import type { Dashboard, Expense } from '$lib/api/types';
 	import { categoryShares } from '$lib/utils/category-shares';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import { session } from '$lib/state/session.svelte';
@@ -9,10 +9,12 @@
 	import MonthTotal from './dashboard/MonthTotal.svelte';
 	import RecentExpenses from './dashboard/RecentExpenses.svelte';
 
-	let { onAddExpense, onViewHistory, onViewCategory }: {
-		onAddExpense: () => void;
+	let { onAddExpense, onEditExpense, onViewHistory, onViewCategory, onLoaded }: {
+		onAddExpense: (trigger: HTMLButtonElement) => void;
+		onLoaded: (dashboard: Dashboard) => void;
+		onEditExpense?: (expense: Expense, trigger: HTMLButtonElement) => void;
 		onViewHistory: () => void;
-		onViewCategory: (categoryId: number, month: string, currency: string) => void;
+		onViewCategory: (categoryId: number, month: string, currency: string, trigger: HTMLButtonElement) => void;
 	} = $props();
 
 	let dashboard = $state.raw<Dashboard | null>(null);
@@ -24,20 +26,25 @@
 	let selectedCategoryShares = $derived.by(() => currency ? categoryRows(currency.categories) : []);
 
 	onMount(() => void load());
+	let request = 0;
+	onDestroy(() => { request++; });
 
-	async function load() {
+	export async function load() {
+		const current = ++request;
 		loading = true;
 		error = '';
 		try {
 			const response = await ledger.dashboard();
+			if (request !== current) return;
 			dashboard = response;
+			onLoaded(response);
 			if (!response.currencies.some((item) => item.currency === selectedCurrency)) {
 				selectedCurrency = response.currencies.find((item) => item.currency === session.current?.defaultCurrency)?.currency ?? response.currencies[0]?.currency ?? '';
 			}
 		} catch {
-			error = 'Could not load your dashboard. Please try again.';
+			if (request === current) error = 'Could not load your dashboard. Please try again.';
 		} finally {
-			loading = false;
+			if (request === current) loading = false;
 		}
 	}
 
@@ -46,97 +53,110 @@
 		return categories.map((category, index) => ({ category, share: shares[index] }));
 	}
 
-	function monthName(month: string) {
-		return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })
-			.format(new Date(`${month}-01T00:00:00Z`));
-	}
+	const monthYearFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+	const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' });
 </script>
 
-<section class="dashboard" aria-labelledby="dashboard-title">
+ <section class="dashboard" aria-labelledby={dashboard ? 'dashboard-title' : undefined}>
 	{#if loading && !dashboard}
 		<p class="status">Loading your dashboard...</p>
 	{:else if error && !dashboard}
 		<div class="dashboard-message"><p class="error" role="alert">{error}</p><button class="primary" onclick={() => void load()}>Retry</button></div>
 	{:else if dashboard}
 		{@const month = dashboard.month}
-		<DashboardHeading currency={currency} currencies={dashboard.currencies} title={monthName(month)} bind:selectedCurrency onAddExpense={onAddExpense} />
-		<div class={currency ? 'dashboard-overview' : 'dashboard-content'}>
+		{@const monthDate = new Date(`${month}-01T00:00:00Z`)}
+		{@const monthLabel = monthYearFormat.format(monthDate)}
+		<div class="dashboard-overview" class:has-breakdown={!!currency}>
+			<DashboardHeading currencies={dashboard.currencies} {monthLabel} bind:selectedCurrency />
 			{#if currency}
-				<div class="dashboard-summary">
-					<MonthTotal {currency} />
-					<CategoryBreakdown {currency} month={month} monthLabel={monthName(month)} names={categoryNames} shares={selectedCategoryShares} onViewCategory={onViewCategory} />
-				</div>
-			{:else if dashboard.recentExpenses.length === 0}
-				<section class="dashboard-empty" aria-labelledby="empty-dashboard-title"><p class="dashboard-eyebrow">Ready when you are</p><h2 id="empty-dashboard-title">Start adding expenses to see insights here.</h2><button class="primary" onclick={onAddExpense}>Add an expense</button></section>
+				<MonthTotal {currency} />
+				<CategoryBreakdown {currency} {month} {monthLabel} names={categoryNames} shares={selectedCategoryShares} {onViewCategory} />
 			{:else}
-				<section class="dashboard-empty" aria-labelledby="empty-dashboard-title"><p class="dashboard-eyebrow">This month</p><h2 id="empty-dashboard-title">No spending this month yet.</h2><button class="primary" onclick={onAddExpense}>Add an expense</button></section>
+				<section class="dashboard-empty" aria-labelledby="empty-dashboard-title">
+					{#if dashboard.recentExpenses.length === 0}
+						<p class="dashboard-eyebrow">Ready when you are</p>
+						<h2 id="empty-dashboard-title">Add your first expense to see where it goes.</h2>
+						<button class="primary" onclick={(event) => onAddExpense(event.currentTarget)}><span aria-hidden="true">+</span> Add expense</button>
+					{:else}
+						<h2 id="empty-dashboard-title">No spending in {monthFormat.format(monthDate)} yet.</h2>
+					{/if}
+				</section>
 			{/if}
 
-			<RecentExpenses expenses={dashboard.recentExpenses} names={categoryNames} onViewHistory={onViewHistory} />
+			<RecentExpenses expenses={dashboard.recentExpenses} names={categoryNames} {onViewHistory} {onEditExpense} />
 		</div>
 	{/if}
 </section>
 
 <style>
-	/* Layout */
 	.dashboard {
+		padding: 1.25rem 0;
+	}
+
+	.dashboard-overview {
 		display: grid;
-		gap: 2rem;
-		padding: 1.5rem 0;
+		gap: 1rem;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
-	.dashboard-content,
-	.dashboard-overview,
-	.dashboard-summary {
-		display: grid;
-		gap: 2rem;
-	}
-
-	/* Typography (h1/h2/p and eyebrow live in child components) */
-	.dashboard :global(h1),
-	.dashboard :global(h2),
-	.dashboard :global(p) {
-		margin: 0;
-	}
-
-	.dashboard :global(h2) {
-		color: var(--color-text);
-		font-size: 1.1rem;
-		letter-spacing: -.025em;
-	}
-
-	.dashboard :global(.dashboard-eyebrow) {
-		color: var(--color-accent);
+	.dashboard-eyebrow {
+		color: var(--color-muted);
 		font-size: .69rem;
-		font-weight: 800;
+		font-weight: 700;
 		letter-spacing: .14em;
-		margin-bottom: .45rem;
+		margin: 0;
 		text-transform: uppercase;
 	}
 
-	/* Empty and error states */
 	.dashboard-empty,
 	.dashboard-message {
+		background: var(--color-surface);
 		border: 1px solid var(--color-border);
+		border-radius: 1.125rem;
 		display: grid;
-		gap: 1rem;
-		padding: 1.25rem;
+		gap: .75rem;
+		padding: 1.375rem;
 	}
 
 	.dashboard-empty h2 {
-		font-size: 1.5rem;
-		line-height: 1.1;
+		font: 400 1.625rem/1.15 Georgia, serif;
+		margin: 0;
 	}
 
-	.dashboard-empty .primary,
+	.dashboard-empty .primary {
+		border-radius: .875rem;
+		min-height: 3.25rem;
+	}
+
 	.dashboard-message .primary {
 		justify-self: start;
 	}
 
-	@media (min-width: 64rem) {
+	@media (min-width: 900px) {
 		.dashboard-overview {
 			align-items: start;
-			grid-template-columns: minmax(0, 1fr) minmax(20rem, .85fr);
+			column-gap: 1.75rem;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.dashboard-overview :global(.dashboard-heading) {
+			grid-column: 1 / -1;
+		}
+
+ 		.dashboard-overview.has-breakdown {
+ 			grid-template-rows: auto max-content auto;
+ 		}
+
+		.dashboard-overview.has-breakdown :global(.month-total) {
+			grid-area: 2 / 1;
+		}
+
+		.dashboard-overview :global(.breakdown) {
+			grid-area: 2 / 2 / span 2;
+		}
+
+		.dashboard-overview.has-breakdown :global(.recent-expenses) {
+			grid-area: 3 / 1;
 		}
 	}
 </style>

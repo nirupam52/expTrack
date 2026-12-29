@@ -19,10 +19,10 @@ test('loads the dashboard', async ({ page }) => {
 
 	await page.goto('/');
 
-	await expect(page.getByRole('heading', { name: 'August 2026' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 	await expect(page.getByText('$42.50')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' })).toContainText('$30.00');
-	const recent = page.getByRole('region', { name: 'Latest expenses' });
+	const recent = page.getByRole('region', { name: 'Latest · all currencies & dates' });
 	await expect(recent.getByText('Market')).toBeVisible();
 	await expect(recent.getByText('$30.00')).toBeVisible();
 });
@@ -81,16 +81,16 @@ test('prioritises adding an expense in the desktop overview', async ({ page }) =
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto('/');
 
-	const addExpense = page.getByRole('button', { name: 'Add expense from dashboard' });
+	const addExpense = page.getByRole('navigation').getByRole('button', { name: 'Add expense', exact: true });
 	await expect(addExpense).toBeVisible();
 	const [summaryBox, recentBox] = await Promise.all([
 		page.getByRole('region', { name: 'Total spending in USD' }).boundingBox(),
-		page.getByRole('region', { name: 'Latest expenses' }).boundingBox()
+		page.getByRole('region', { name: 'Latest · all currencies & dates' }).boundingBox()
 	]);
 	expect(summaryBox).not.toBeNull();
 	expect(recentBox).not.toBeNull();
-	expect(recentBox!.x).toBeGreaterThan(summaryBox!.x);
-	expect(recentBox!.y).toBeLessThanOrEqual(summaryBox!.y + 1);
+	expect(recentBox!.x).toBe(summaryBox!.x);
+	expect(recentBox!.y).toBeGreaterThanOrEqual(summaryBox!.y + summaryBox!.height);
 
 	await addExpense.click();
 	const sheet = page.getByRole('dialog', { name: 'New expense' });
@@ -114,7 +114,7 @@ test('shows a dashboard error and retries', async ({ page }) => {
 	await page.goto('/');
 	await expect(page.getByRole('alert')).toHaveText('Could not load your dashboard. Please try again.');
 	await page.getByRole('button', { name: 'Retry' }).click();
-	await expect(page.getByRole('heading', { name: 'August 2026' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 	expect(requests).toBe(2);
 });
 
@@ -131,14 +131,25 @@ test('opens filtered history from a dashboard category with currency prefill', a
 	});
 
 	await page.goto('/');
-	await page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' }).click();
+	await page.setViewportSize({ width: 390, height: 420 });
+	const category = page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' });
+	const categoryTarget = await category.elementHandle();
+	await categoryTarget!.evaluate((button) => {
+		button.addEventListener('click', () => button.setAttribute('data-scroll-at-click', String(scrollY)), { capture: true, once: true });
+	});
+	await category.click();
+	const scroll = Number(await categoryTarget!.getAttribute('data-scroll-at-click'));
+	expect(scroll).toBeGreaterThan(0);
 
-	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Groceries · August', exact: true })).toBeFocused();
 	const filters = page.getByRole('group', { name: 'History filters' });
 	await expect(filters.getByRole('button', { name: 'Groceries', exact: true })).toBeVisible();
 	await expect(filters.getByRole('button', { name: 'USD', exact: true })).toBeVisible();
 	await expect(filters.getByRole('button', { name: /Dates: Aug/ })).toContainText('2026');
 	await expect(page.getByRole('button', { name: /Market/ })).toBeVisible();
+	await page.getByRole('button', { name: 'Back to Overview', exact: true }).click();
+	await expect(category).toBeFocused();
+	expect(await page.evaluate(() => scrollY)).toBe(scroll);
 });
 
 test('normalises and clears history currency filters', async ({ page }) => {
@@ -400,8 +411,8 @@ test('distinguishes no current-month spending from no expenses', async ({ page }
 
 	await page.goto('/');
 
-	await expect(page.getByRole('heading', { name: 'No spending this month yet.' })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Add an expense' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'No spending in August yet.' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Add your first expense to see where it goes.' })).toHaveCount(0);
+	await expect(page.getByRole('navigation').getByRole('button', { name: 'Add expense' })).toBeVisible();
 	await expect(page.getByText('Market')).toBeVisible();
 });

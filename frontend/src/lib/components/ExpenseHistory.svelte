@@ -99,7 +99,7 @@
 </script>
 
 <section class="history" aria-labelledby="history-title">
-	{#if onBack}<button type="button" class="quiet" onclick={onBack}><span aria-hidden="true">‹ </span>Overview</button>{/if}
+	{#if onBack}<button type="button" class="quiet" aria-label="Back to Overview" onclick={onBack}><span aria-hidden="true">‹ </span>Overview</button>{/if}
 	<h2 id="history-title" tabindex="-1">{title}</h2>
 	<form class="ledger-search" role="search" onsubmit={applySearch}>
 		<input aria-label="Search title or note" type="search" enterkeyhint="search" bind:value={history.draft.query} maxlength="500" placeholder="Search title or note" />
