@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import { keepTabInDialog } from '$lib/utils/modal-focus';
 
 	let { title, busy = false, onRequestClose, children, footer }: {
 		title: string;
@@ -97,7 +98,7 @@
 </script>
 
 <dialog bind:this={dialog} class="expense-sheet" aria-labelledby={titleId} oncancel={cancel}
-	onclickcapture={blockWhileBusy} onsubmitcapture={blockWhileBusy} onfocusin={scheduleReveal}>
+	onclickcapture={blockWhileBusy} onsubmitcapture={blockWhileBusy} onfocusin={scheduleReveal} onkeydown={keepTabInDialog}>
 	<div class="sheet-heading">
 		<h2 id={titleId}>{title}</h2>
 		<button class="sheet-close" type="button" aria-label="Close expense sheet" disabled={busy} onclick={requestClose}>×</button>

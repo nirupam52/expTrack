@@ -4,6 +4,7 @@
 	import { reconcileExpenseDeletion } from '$lib/state/expense-delete';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import { formatCurrency } from '$lib/utils/format-currency';
+	import { keepTabInDialog } from '$lib/utils/modal-focus';
 
 	let { expense, onCancel, onDeleted }: {
 		expense: Expense;
@@ -52,7 +53,7 @@
 	}
 </script>
 
-<dialog bind:this={dialog} role="alertdialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} oncancel={cancel}>
+<dialog bind:this={dialog} role="alertdialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} oncancel={cancel} onkeydown={keepTabInDialog}>
 	<h2 id={`${id}-title`}>Delete “{expense.title}”?</h2>
 	<p id={`${id}-description`}>
 		{formatCurrency(expense)}{#if category} · {category}{/if} · {dateFormat.format(new Date(expense.date))}.

@@ -99,6 +99,11 @@ test('prioritises adding an expense in the desktop overview', async ({ page }) =
 	const sheet = page.getByRole('dialog', { name: 'New expense' });
 	await expect(sheet).toBeVisible();
 	await expect(sheet.getByLabel('Amount')).toBeFocused();
+	await sheet.getByRole('button', { name: 'Close expense sheet' }).focus();
+	await page.keyboard.press('Shift+Tab');
+	await expect(sheet.getByRole('button', { name: 'Save + another' })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await expect(sheet.getByRole('button', { name: 'Close expense sheet' })).toBeFocused();
 	const drawer = await sheet.boundingBox();
 	expect(drawer!.width).toBe(440);
 	await page.keyboard.press('Escape');
@@ -320,6 +325,10 @@ for (const [failure, reconciliation] of [[500, 'present'], [504, 'present'], [50
 		await page.getByRole('button', { name: /Market/ }).click();
 		await page.getByRole('button', { name: 'Delete expense…', exact: true }).click();
 		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await page.keyboard.press('Shift+Tab');
+		await expect(dialog.getByRole('button', { name: 'Delete expense', exact: true })).toBeFocused();
+		await page.keyboard.press('Tab');
 		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 		try {
 			await dialog.getByRole('button', { name: 'Delete expense', exact: true }).click();
