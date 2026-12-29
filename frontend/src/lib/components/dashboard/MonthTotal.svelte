@@ -14,8 +14,7 @@
 
 <style>
 	.month-total {
-		background: #1d3a2e;
-		background: light-dark(#1f5a45, #1d3a2e);
+		background: var(--color-summary);
 		border-radius: 1.375rem;
 		color: #f4f1e8;
 		display: grid;

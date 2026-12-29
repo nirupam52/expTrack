@@ -27,4 +27,6 @@ test('uses the system palette and restores explicit device choices after reload'
 	await expect(body).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 	await theme.getByRole('button', { name: 'System' }).click();
 	await expect(body).toHaveCSS('background-color', 'rgb(251, 248, 241)');
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await expect(body).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 });

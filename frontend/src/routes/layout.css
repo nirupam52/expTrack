@@ -1,27 +1,46 @@
 :root {
-	color-scheme: light dark;
-	--color-text: light-dark(#202821, #f5f8f6);
+	color-scheme: light;
+	--color-text: #202821;
 	--color-white: #fff;
-	--color-muted: light-dark(#515e54, #a7bbb6);
-	--color-label: light-dark(#414c43, #c5d6d1);
-	--color-accent: light-dark(#1c5945, #70cbaa);
-	--color-primary: light-dark(#1b5844, #54d2a0);
-	--color-link: light-dark(#1b5844, #8cafff);
-	--color-focus: light-dark(#145cc0, #72a7ff);
-	--color-divider: light-dark(#dedbd0, #334b47);
-	--color-border: light-dark(#d5d2c6, #3a5751);
-	--color-border-strong: light-dark(#aaa99d, #45625c);
-	--color-surface: light-dark(#fffdf8, #172725);
-	--color-surface-raised: light-dark(#efece2, #203734);
-	--color-background: light-dark(#fbf8f1, #101916);
-	--color-on-primary: light-dark(#fff, #10211d);
-	--color-danger: light-dark(#9a2e25, #ffaca3);
+	--color-muted: #515e54;
+	--color-label: #414c43;
+	--color-accent: #1c5945;
+	--color-primary: #1b5844;
+	--color-link: #1b5844;
+	--color-focus: #145cc0;
+	--color-divider: #dedbd0;
+	--color-border: #d5d2c6;
+	--color-border-strong: #aaa99d;
+	--color-surface: #fffdf8;
+	--color-surface-raised: #efece2;
+	--color-background: #fbf8f1;
+	--color-on-primary: #fff;
+	--color-danger: #9a2e25;
+	--color-summary: #1f5a45;
 	--font-display: Georgia, 'Times New Roman', serif;
 	--bottom-nav-space: calc(6rem + env(safe-area-inset-bottom));
 }
 
-:root[data-theme='light'] { color-scheme: light; }
-:root[data-theme='dark'] { color-scheme: dark; }
+:root[data-theme='dark'],
+:root[data-system-dark]:not([data-theme='light']) {
+	color-scheme: dark;
+	--color-text: #f5f8f6;
+	--color-muted: #a7bbb6;
+	--color-label: #c5d6d1;
+	--color-accent: #70cbaa;
+	--color-primary: #54d2a0;
+	--color-link: #8cafff;
+	--color-focus: #72a7ff;
+	--color-divider: #334b47;
+	--color-border: #3a5751;
+	--color-border-strong: #45625c;
+	--color-surface: #172725;
+	--color-surface-raised: #203734;
+	--color-background: #101916;
+	--color-on-primary: #10211d;
+	--color-danger: #ffaca3;
+	--color-summary: #1d3a2e;
+}
 
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--color-background); color: var(--color-text); font-family: Inter, system-ui, sans-serif; }
