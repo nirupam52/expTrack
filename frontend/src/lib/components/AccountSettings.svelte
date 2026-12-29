@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
+	import ThemePreference from './ThemePreference.svelte';
 	import type { AccountPasswords, Session } from '$lib/api/types';
 
 	let {
@@ -114,6 +115,8 @@
 		<div><dt>Email</dt><dd>{account.email}</dd></div>
 		<div><dt>Created</dt><dd>{createdLabel}</dd></div>
 	</dl>
+
+	<ThemePreference />
 
 	<section class="card" aria-labelledby="currency-title">
 		<h2 id="currency-title">Default currency</h2>

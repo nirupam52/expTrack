@@ -59,6 +59,7 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 });
 
 test('uses dark native controls and full-size text actions', async ({ page }) => {
+	await page.emulateMedia({ colorScheme: 'dark' });
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
 	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } }));
@@ -68,7 +69,7 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 	await expect(page.getByRole('heading', { name: 'Expense history' })).toBeVisible();
 	await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
-	expect(await page.locator('html').evaluate((element) => getComputedStyle(element).colorScheme)).toBe('dark');
+	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 	const sizes = await page.locator('button, input, select').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
 	expect(sizes.every((box) => box.width >= 44 && box.height >= 44)).toBe(true);
 });
