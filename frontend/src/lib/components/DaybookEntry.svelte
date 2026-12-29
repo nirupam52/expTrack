@@ -5,7 +5,7 @@
 
 	let {
 		draft = $bindable(), categories, quickCategoryIds, fractionDigits = 2, editing, busy,
-		amountError, onSave, onDirty, status, recovery, actions
+		amountError, onSave, onDirty, status, recovery, formId
 	}: {
 		draft: ExpenseDraft;
 		categories: readonly Category[];
@@ -18,7 +18,7 @@
 		onDirty: () => void;
 		status?: string;
 		recovery?: Snippet;
-		actions?: Snippet;
+		formId: string;
 	} = $props();
 
 	const id = $props.id();
@@ -114,7 +114,7 @@
 	</button>
 {/snippet}
 
-<form class="form-stack" oninput={onDirty} onsubmit={submit} aria-busy={busy}>
+<form id={formId} class="form-stack" oninput={onDirty} onsubmit={submit} aria-busy={busy}>
 	{#if recovery}{@render recovery()}{/if}
 	{#if status}<p class="status-note" role="status">{status}</p>{/if}
 
@@ -180,11 +180,6 @@
 		<input bind:value={draft.note} maxlength="500" placeholder="Anything useful" disabled={busy} />
 	</label>
 
-	<div class="form-actions">
-		{@render actions?.()}
-		<button class="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
-		{#if !editing}<button class="chip" type="submit" value="another" disabled={busy}>Save + another</button>{/if}
-	</div>
 </form>
 
 <style>
@@ -202,5 +197,4 @@
 	.more { color: var(--color-link); }
 	.chip:disabled { cursor: wait; opacity: .65; }
 	.entry-error { margin: .35rem 0 0; color: var(--color-danger); font-size: .9rem; }
-	.form-actions { flex-wrap: wrap; z-index: 1; }
 </style>

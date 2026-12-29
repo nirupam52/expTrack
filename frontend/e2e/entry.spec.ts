@@ -40,6 +40,26 @@ test('requires a category and keeps only category, date and currency for the nex
 	expect(writes).toEqual([expect.objectContaining({ amount: '1.20', title: 'Fruit', categoryId: 1, currency: 'USD', note: 'Market' })]);
 });
 
+test('keeps the sheet heading and save action visible when the viewport shrinks', async ({ page }) => {
+	await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.com', defaultCurrency: 'USD', createdAt: '2026-01-15T10:30:00Z' } }));
+	await page.route('**/api/categories', (route) => route.fulfill({ json: [{ id: 1, name: 'Groceries' }] }));
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { month: '2026-08', currencies: [], recentExpenses: [] } }));
+	await page.setViewportSize({ width: 320, height: 640 });
+	await page.goto('/');
+	await page.getByRole('navigation').getByRole('button', { name: 'Add expense' }).click();
+	const sheet = page.getByRole('dialog', { name: 'New expense' });
+	await page.setViewportSize({ width: 320, height: 350 });
+	const note = sheet.getByLabel('Note (optional)');
+	await note.focus();
+	const heading = sheet.getByRole('heading');
+	const save = sheet.getByRole('button', { name: 'Save expense', exact: true });
+	await expect.poll(async () => {
+		const [top, field, footer] = await Promise.all([heading.boundingBox(), note.boundingBox(), save.boundingBox()]);
+		return top!.y >= 0 && top!.y + top!.height <= field!.y &&
+			field!.y + field!.height <= footer!.y && footer!.y + footer!.height <= 350;
+	}).toBe(true);
+});
+
 for (const [currency, digits] of [['IRR', 2], ['KWD', 3]] as const) {
 	test(`uses server precision hints for ${currency} without rounding a backdated save`, async ({ page }) => {
 		const recent = { id: 1, title: 'Recent expense', date: '2026-08-17', categoryId: 1, amountMinor: '1200', currency, fractionDigits: digits, note: null };

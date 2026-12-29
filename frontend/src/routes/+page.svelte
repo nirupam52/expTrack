@@ -521,12 +521,9 @@
 		{/if}
 		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
 			{#if entry}
-				<DaybookEntry {categories} bind:draft={() => entry!, (draft) => entry = draft}
+				<DaybookEntry formId="expense-entry" {categories} bind:draft={() => entry!, (draft) => entry = draft}
 					editing={!!editing} {fractionDigits} {quickCategoryIds} busy={submitting}
 					amountError={error} status={entryStatus} onDirty={() => formDirty = true} onSave={saveEntry}>
-					{#snippet actions()}
-						{#if editing}<button class="danger" type="button" bind:this={deleteTrigger} onclick={beginDelete}>Delete expense…</button>{/if}
-					{/snippet}
 					{#snippet recovery()}
 						{#if saveUnknown}
 							<div>
@@ -537,6 +534,11 @@
 					{/snippet}
 				</DaybookEntry>
 			{/if}
+			{#snippet footer()}
+				{#if editing}<button class="danger" type="button" bind:this={deleteTrigger} onclick={beginDelete} disabled={submitting}>Delete expense…</button>{/if}
+				<button class="primary" type="submit" form="expense-entry" disabled={submitting}>{submitting ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
+				{#if !editing}<button class="quiet" type="submit" form="expense-entry" value="another" disabled={submitting}>Save + another</button>{/if}
+			{/snippet}
 		</ExpenseSheet>
 		{#if confirmingDelete}
 			<ExpenseDeleteDialog expense={confirmingDelete} onCancel={cancelDelete} onDeleted={() => void finishDelete(true)} />

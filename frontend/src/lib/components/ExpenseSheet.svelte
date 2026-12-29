@@ -6,7 +6,7 @@
 		busy?: boolean;
 		onRequestClose: () => void;
 		children: Snippet;
-		footer?: Snippet;
+		footer: Snippet;
 	} = $props();
 
 	const id = $props.id();
@@ -60,12 +60,11 @@
 		revealFrame = requestAnimationFrame(() => {
 			revealFrame = 0;
 			const field = document.activeElement;
-			if (!dialog.open || !(field instanceof HTMLElement) || field === body || !body.contains(field) || field.closest('.form-actions')) return;
+			if (!dialog.open || !(field instanceof HTMLElement) || field === body || !body.contains(field)) return;
 			const viewport = body.getBoundingClientRect();
 			const bounds = field.getBoundingClientRect();
-			const actions = footer ? null : body.querySelector('.form-actions');
 			const visibleTop = viewport.top + 8;
-			const visibleBottom = Math.min(viewport.bottom, actions?.getBoundingClientRect().top ?? viewport.bottom) - 8;
+			const visibleBottom = viewport.bottom - 8;
 			if (bounds.top < visibleTop) body.scrollTop += bounds.top - visibleTop;
 			else if (bounds.bottom > visibleBottom) body.scrollTop += bounds.bottom - visibleBottom;
 		});
@@ -103,12 +102,12 @@
 		<h2 id={titleId}>{title}</h2>
 		<button class="sheet-close" type="button" aria-label="Close expense sheet" disabled={busy} onclick={requestClose}>×</button>
 	</div>
-	<fieldset class="sheet-content" disabled={busy}>
-		<div bind:this={body} class="sheet-body" class:legacy-footer={!footer}>
+	<div class="sheet-content">
+		<div bind:this={body} class="sheet-body" inert={busy}>
 			{@render children()}
 		</div>
-		{#if footer}<div class="sheet-footer">{@render footer()}</div>{/if}
-	</fieldset>
+		<div class="sheet-footer">{@render footer()}</div>
+	</div>
 </dialog>
 
 <style>
@@ -126,7 +125,7 @@
 		border-radius: 1rem 1rem 0 0;
 		background: var(--color-surface);
 		color: var(--color-text);
-		overflow: hidden;
+		overflow: clip;
 	}
 
 	.expense-sheet[open] { display: flex; flex-direction: column; }
@@ -174,28 +173,14 @@
 		scroll-padding-block: .5rem;
 	}
 
-	.sheet-footer, .legacy-footer :global(.form-actions) {
+	.sheet-footer {
 		background: var(--color-surface);
 		border-top: 1px solid var(--color-divider);
 		padding: .75rem var(--sheet-gutter) var(--sheet-footer-bottom);
 	}
 
-	.sheet-footer { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
-
-	/* Keep the existing ExpenseForm submit buttons in their form until it supplies a footer. */
-	.legacy-footer { padding-bottom: 0; scroll-padding-block-end: calc(4rem + var(--sheet-footer-bottom)); }
-	.legacy-footer :global(.form-stack) {
-		display: flex;
-		flex-direction: column;
-		min-height: 100%;
-		margin-top: 0;
-	}
-	.legacy-footer :global(.form-actions) {
-		position: sticky;
-		bottom: 0;
-		margin: auto calc(-1 * var(--sheet-gutter)) 0;
-		justify-content: flex-end;
-	}
+	.sheet-footer { display: flex; gap: .5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+	.sheet-body :global(.form-stack) { margin-top: 0; }
 
 	@media (min-width: 900px) {
 		dialog.expense-sheet {
