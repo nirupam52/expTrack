@@ -93,7 +93,7 @@ test('drills into the inclusive leap month and starts unfiltered on normal entry
 	await history.open();
 	expect(calls.at(-1)?.url).toBe('/api/expenses');
 	expect(history.draft.query).toBe('');
-	expect(history.appliedCurrency).toBe('');
+	expect(history.filters.currency).toBe('');
 });
 
 test('chip changes preserve the applied search without submitting the draft', async () => {
@@ -148,7 +148,7 @@ test('a released session cannot populate the next session with late rows or filt
 	history.release();
 
 	expect(history.filters.categoryId).toBeNull();
-	expect(history.appliedCurrency).toBe('');
+	expect(history.filters.currency).toBe('');
 	expect(history.expenses).toEqual([]);
 	await history.open();
 	previous.resolve(jsonResponse({ items: [market], nextCursor: 'old-page' }));

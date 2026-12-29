@@ -170,7 +170,7 @@ test('normalises and clears history currency filters', async ({ page }) => {
 	await expect(currencies).toBeFocused();
 });
 
-test('keeps applied history filters after editing an expense', async ({ page }) => {
+test('keeps pages and focus on cancel, and restores the edit anchor on save', async ({ page }) => {
 	await mockLedger(page);
 	const historyQueries: Array<[string | null, string | null]> = [];
 	const market = dashboard.recentExpenses[0];
@@ -196,26 +196,52 @@ test('keeps applied history filters after editing an expense', async ({ page }) 
 	await search.fill('Market');
 	await page.getByRole('button', { name: 'Search', exact: true }).click();
 
-	for (const action of ['Close expense sheet', 'Save changes']) {
-		await search.fill('unapplied draft');
-		await loadMore.click();
-		await expect(page.getByText('Older market')).toBeVisible();
-		await expect(marketRow).toBeVisible();
-		await expect(loadMore).toBeHidden();
-		await marketRow.getByRole('button', { name: /Market/ }).click();
-		await page.getByRole('button', { name: action, exact: true }).click();
+	await search.fill('unapplied draft');
+	await loadMore.click();
+	await expect(page.getByText('Older market')).toBeVisible();
+	const trigger = marketRow.getByRole('button', { name: /Market/ });
+	await trigger.click();
+	const position = await page.evaluate(() => scrollY);
+	await page.getByRole('button', { name: 'Close expense sheet' }).click();
+	await expect(search).toHaveValue('unapplied draft');
+	await expect(page.getByText('Older market')).toBeVisible();
+	await expect(trigger).toBeFocused();
+	expect(await page.evaluate(() => scrollY)).toBe(position);
+	expect(historyQueries).toEqual([[null, null], ['Market', null], ['Market', 'older-page']]);
 
-		await expect(search).toHaveValue('Market');
-		await expect(marketRow).toBeVisible();
-		await expect(page.getByText('Older market')).toBeHidden();
-		await expect(loadMore).toBeVisible();
-	}
+	await trigger.click();
+	await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+	await expect(search).toHaveValue('Market');
+	await expect(page.getByText('Older market')).toBeVisible();
+	await expect(trigger).toBeFocused();
+	await expect(loadMore).toBeHidden();
 
-	expect(historyQueries).toEqual([
+	await expect.poll(() => historyQueries).toEqual([
 		[null, null], ['Market', null],
-		['Market', 'older-page'], ['Market', null],
-		['Market', 'older-page'], ['Market', null]
+		['Market', 'older-page'], ['Market', null], ['Market', 'older-page']
 	]);
+});
+
+test('moves focus to History when an edited expense no longer matches', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	let edited = false;
+	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => route.fulfill({ json: { items: edited ? [] : dashboard.recentExpenses, nextCursor: null } }));
+	await page.route('**/api/expenses/1', (route) => {
+		edited = true;
+		return route.fulfill({ json: { ...dashboard.recentExpenses[0], categoryId: 2 } });
+	});
+	await page.goto('/');
+	await page.getByRole('navigation').getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: 'All categories' }).click();
+	await page.getByRole('dialog', { name: 'Category' }).getByRole('button', { name: 'Groceries' }).click();
+	await page.getByRole('button', { name: /Market/ }).click();
+	const sheet = page.getByRole('dialog', { name: 'Edit expense' });
+	await sheet.getByRole('button', { name: 'Transport' }).click();
+	await sheet.getByRole('button', { name: 'Save changes' }).click();
+	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeFocused();
+	await expect(page.getByText('No expenses match these filters.')).toBeVisible();
 });
 
 test('reopens History with blank filters and no old rows while page one loads', async ({ page }) => {

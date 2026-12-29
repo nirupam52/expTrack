@@ -17,13 +17,17 @@ export class ExpenseHistoryState {
 	#applied = $state.raw<ExpenseHistoryFilters>(emptyFilters);
 	#cursor = $state<string | null>(null);
 	#request = 0;
+	#pages = 0;
 
 	get filters(): Readonly<ExpenseHistoryFilters> {
 		return this.#applied;
 	}
 
-	get appliedCurrency() {
-		return this.#applied.currency;
+	matchesScope(expense: Expense) {
+		const { categoryId, currency, from, to } = this.#applied;
+		return (categoryId === null || categoryId === expense.categoryId) &&
+			(!currency || currency === expense.currency) &&
+			(!from || from <= expense.date) && (!to || to >= expense.date);
 	}
 
 	get hasFilters() {
@@ -54,6 +58,7 @@ export class ExpenseHistoryState {
 	leave() {
 		this.#request++;
 		this.#cursor = null;
+		this.#pages = 0;
 		this.expenses = [];
 		this.loading = false;
 		this.failed = false;
@@ -103,6 +108,40 @@ export class ExpenseHistoryState {
 		return this.#load(null);
 	}
 
+	async refreshAround(expense: Expense): Promise<boolean | undefined> {
+		const request = ++this.#request;
+		const filters = this.#applied;
+		const pageCount = Math.max(1, this.#pages);
+		const matchesScope = this.matchesScope(expense);
+		let items: Expense[] = [];
+		let cursor: string | null = null;
+		let pages = 0;
+		let found = false;
+		this.loading = true;
+		this.failed = false;
+
+		try {
+			do {
+				const page = await ledger.history(filters, cursor);
+				if (request !== this.#request) return;
+				if (pages === 0) items = page.items;
+				else items = [...items, ...page.items];
+				pages++;
+				cursor = page.nextCursor;
+				found ||= page.items.some((row) => row.id === expense.id);
+			} while (cursor && (pages < pageCount ||
+				(matchesScope && !found && (items.at(-1)?.date ?? expense.date) >= expense.date)));
+			this.expenses = items;
+			this.#cursor = cursor;
+			this.#pages = pages;
+			return found;
+		} catch {
+			if (request === this.#request) this.failed = true;
+		} finally {
+			if (request === this.#request) this.loading = false;
+		}
+	}
+
 	async loadMore() {
 		if (this.canLoadMore) await this.#load(this.#cursor);
 	}
@@ -117,6 +156,7 @@ export class ExpenseHistoryState {
 			if (request !== this.#request) return;
 			this.expenses = cursor === null ? page.items : [...this.expenses, ...page.items];
 			this.#cursor = page.nextCursor;
+			this.#pages = cursor === null ? 1 : this.#pages + 1;
 		} catch {
 			if (request === this.#request) this.failed = true;
 		} finally {

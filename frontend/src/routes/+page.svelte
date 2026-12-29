@@ -20,6 +20,7 @@
 		kind: 'success' | 'error';
 		message: string;
 		expense?: Expense;
+		filteredOut?: boolean;
 	};
 	type View = 'dashboard' | 'history' | 'account';
 	const history = new ExpenseHistoryState();
@@ -39,6 +40,7 @@
 	let entryStatus = $state('');
 	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
 	let addTrigger = $state<HTMLButtonElement>();
+	let editOffset: number | undefined;
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
@@ -103,13 +105,22 @@
 			const message = `Saved “${saved.title}” · ${formatCurrency(saved)}`;
 			formDirty = false;
 			if (another) entryStatus = message;
-			else if (editing) finishEdit();
+			else if (original) void finishEdit(saved);
 			else {
 				closeEntry();
 				addTrigger?.focus({ preventScroll: true });
 			}
-			if (!another) showToast('success', message, saved);
-			if (!original && view === 'history') void history.reload();
+			const filteredOut = view === 'history' && !history.matchesScope(saved);
+			if (!another) showToast('success', message, saved, filteredOut);
+			if (!original && view === 'history') {
+				if (filteredOut || !history.filters.query) void history.reload();
+				else {
+					const toastId = toast?.id;
+					void history.refreshAround(saved).then((found) => {
+						if (found === false && toast && toast.id === toastId) toast = { ...toast, filteredOut: true };
+					});
+				}
+			}
 			if (view === 'dashboard') dashboardVersion++;
 			return true;
 		} catch (cause) {
@@ -140,9 +151,9 @@
 		return cause instanceof HttpError && cause.status === 400;
 	}
 
-	function showToast(kind: Toast['kind'], message: string, expense?: Expense) {
+	function showToast(kind: Toast['kind'], message: string, expense?: Expense, filteredOut?: boolean) {
 		const id = ++toastSequence;
-		toast = { id, kind, message, expense };
+		toast = { id, kind, message, expense, filteredOut };
 		window.setTimeout(() => {
 			if (toast?.id === id) toast = null;
 		}, 6000);
@@ -191,13 +202,25 @@
 		}
 		toast = null;
 		editing = expense;
+		editOffset = trigger?.getBoundingClientRect().top;
 		openEntry({ title: expense.title, amount: amountForInput(expense), categoryId: expense.categoryId,
 			date: expense.date, note: expense.note ?? '', currency: expense.currency }, trigger);
 	}
 
-	function finishEdit() {
+	async function finishEdit(saved: Expense) {
+		const offset = editOffset;
 		closeEntry();
-		if (view === 'history') void history.resume();
+		if (view !== 'history') return;
+		history.draft.query = history.filters.query;
+		const found = await history.refreshAround(saved);
+		await tick();
+		if (found === undefined || view !== 'history' || entry) return;
+		const row = found ? document.querySelector<HTMLButtonElement>(`[data-expense-id="${saved.id}"]`) : null;
+		if (row) {
+			row.focus({ preventScroll: true });
+			if (offset !== undefined) window.scrollBy(0, row.getBoundingClientRect().top - offset);
+			else row.scrollIntoView({ block: 'nearest' });
+		} else document.getElementById('history-title')?.focus();
 	}
 
 	function closeEntry() {
@@ -230,8 +253,7 @@
 
 	function requestEntryClose() {
 		if (submitting || (formDirty && !window.confirm('Discard the changes to this expense?'))) return;
-		if (editing) finishEdit();
-		else closeEntry();
+		closeEntry();
 	}
 
 	function openEntry(draft: ExpenseDraft, trigger?: HTMLElement) {
@@ -467,6 +489,9 @@
 			<div class:toast-error={toast.kind === 'error'} class="toast">
 				<span role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</span>
 				{#if toast.expense}<button class="quiet" onclick={() => toast?.expense && editExpense(toast.expense, addTrigger)}>Edit</button>{/if}
+				{#if toast.filteredOut}
+					<p>It doesn't match these filters. <button class="quiet" onclick={() => { toast = null; void history.clear(); }}>Clear filters</button></p>
+				{/if}
 			</div>
 		{/if}
 	{/if}
