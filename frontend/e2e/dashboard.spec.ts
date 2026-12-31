@@ -167,29 +167,104 @@ test('normalises and clears history currency filters', async ({ page }) => {
 
 test('keeps applied history filters after editing an expense', async ({ page }) => {
 	await mockLedger(page);
-	const historyQueries: Array<string | null> = [];
+	const historyQueries: Array<[string | null, string | null]> = [];
+	const market = dashboard.recentExpenses[0];
+	const older = { ...market, id: 2, title: 'Older market', date: '2026-08-09' };
 	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
-	await page.route('**/api/expenses*', (route) => {
-		const url = new URL(route.request().url());
-		historyQueries.push(url.searchParams.get('query'));
-		return route.fulfill({ json: { items: [dashboard.recentExpenses[0]], nextCursor: null } });
+	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+		const params = new URL(route.request().url()).searchParams;
+		const query = params.get('query');
+		const cursor = params.get('cursor');
+		historyQueries.push([query, cursor]);
+		return route.fulfill({ json: cursor
+			? { items: [older], nextCursor: null }
+			: { items: [market], nextCursor: query ? 'older-page' : null } });
 	});
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
-	await page.route('**/api/expenses/1', (route) => route.fulfill({ json: dashboard.recentExpenses[0] }));
+	await page.route('**/api/expenses/1', (route) => route.fulfill({ json: market }));
 
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
-	await page.getByRole('textbox', { name: 'Search title or note' }).fill('Market');
+	const search = page.getByRole('textbox', { name: 'Search title or note' });
+	const loadMore = page.getByRole('button', { name: 'Load more' });
+	const marketRow = page.getByRole('listitem').filter({ has: page.getByText('Market', { exact: true }) });
+	await search.fill('Market');
 	await page.getByRole('button', { name: 'Apply filters' }).click();
-	await page.getByRole('button', { name: 'Edit' }).click();
-	await page.getByRole('button', { name: 'Cancel' }).click();
 
-	await expect(page.getByRole('textbox', { name: 'Search title or note' })).toHaveValue('Market');
-	await page.getByRole('button', { name: 'Edit' }).click();
-	await page.getByRole('button', { name: 'Save changes' }).click();
-	await expect(page.getByRole('textbox', { name: 'Search title or note' })).toHaveValue('Market');
-	// One fetch on entering history, one per apply, one per return after cancel and after save.
-	expect(historyQueries).toEqual([null, 'Market', 'Market', 'Market']);
+	for (const action of ['Cancel', 'Save changes']) {
+		await search.fill('unapplied draft');
+		await loadMore.click();
+		await expect(page.getByText('Older market')).toBeVisible();
+		await expect(marketRow).toBeVisible();
+		await expect(loadMore).toBeHidden();
+		await marketRow.getByRole('button', { name: 'Edit' }).click();
+		await page.getByRole('button', { name: action, exact: true }).click();
+
+		await expect(search).toHaveValue('Market');
+		await expect(marketRow).toBeVisible();
+		await expect(page.getByText('Older market')).toBeHidden();
+		await expect(loadMore).toBeVisible();
+	}
+
+	expect(historyQueries).toEqual([
+		[null, null], ['Market', null],
+		['Market', 'older-page'], ['Market', null],
+		['Market', 'older-page'], ['Market', null]
+	]);
+});
+
+test('reopens History with blank filters and no old rows while page one loads', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	const { promise: held, resolve: release } = Promise.withResolvers<void>();
+	const historyURL = /\/api\/expenses(?:\?.*)?$/;
+	let hold = false;
+	await page.route(historyURL, async (route) => {
+		if (hold) await held;
+		return route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } });
+	});
+
+	await page.goto('/');
+	const history = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' });
+	const search = page.getByRole('textbox', { name: 'Search title or note' });
+	await history.click();
+	await search.fill('Market');
+	await page.getByRole('button', { name: 'Apply filters' }).click();
+	await expect(page.getByRole('button', { name: 'Apply filters' })).toBeEnabled();
+	await expect(page.getByText('Market', { exact: true })).toBeVisible();
+	await search.fill('unapplied draft');
+
+	hold = true;
+	try {
+		const [reopened] = await Promise.all([page.waitForRequest(historyURL), history.click()]);
+		expect(new URL(reopened.url()).search).toBe('');
+		await expect(search).toHaveValue('');
+		await expect(page.getByText('Loading expenses…')).toBeVisible();
+		await expect(page.getByText('Market', { exact: true })).toBeHidden();
+	} finally {
+		release();
+	}
+	await expect(page.getByText('Market', { exact: true })).toBeVisible();
+});
+
+test('keeps the expense and confirmation open when deletion fails', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	await page.route('**/api/expenses', (route) => route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } }));
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	await page.route('**/api/expenses/1', (route) => route.fulfill({ status: 500 }));
+
+	await page.goto('/');
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: 'Delete', exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Delete expense' }).click();
+
+	await expect(page.getByRole('alert')).toHaveText('Could not delete the expense. Please try again.');
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Delete expense' })).toBeEnabled();
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByText('Market', { exact: true })).toBeVisible();
 });
 
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {
