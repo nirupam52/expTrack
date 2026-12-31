@@ -209,6 +209,7 @@ type request struct {
 	body        string
 	csrf        string
 	cookie      *http.Cookie
+	account     string
 }
 
 type response struct {
@@ -260,6 +261,9 @@ func (a authClient) send(t *testing.T, client *http.Client, method, path string,
 	}
 	if input.cookie != nil {
 		req.AddCookie(input.cookie)
+	}
+	if input.account != "" {
+		req.Header.Set("X-ExpTrack-Account", input.account)
 	}
 	res, err := client.Do(req)
 	if err != nil {

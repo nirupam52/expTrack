@@ -46,7 +46,8 @@ func (api *authAPI) registerAccount(ctx context.Context, email, password, curren
 
 func (api *authAPI) authenticate(ctx context.Context, email, password string, proof sessionProof) (sessionCookie, error) {
 	// An invalid address canonicalizes to an empty value, which cannot match.
-	account, err := api.accounts.lookupCredentials(ctx, canonicalEmail(email))
+	email = canonicalEmail(email)
+	account, err := api.accounts.lookupCredentials(ctx, email)
 	if err != nil {
 		return sessionCookie{}, err
 	}
@@ -64,7 +65,7 @@ func (api *authAPI) authenticate(ctx context.Context, email, password string, pr
 	if err := api.accounts.recheckCredentials(ctx, account); err != nil {
 		return sessionCookie{}, err
 	}
-	cookie, ok := api.sessions.rotate(proof, account.ID)
+	cookie, ok := api.sessions.rotate(proof, account.ID, email)
 	if !ok {
 		return sessionCookie{}, errInvalidSessionProof
 	}

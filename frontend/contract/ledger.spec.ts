@@ -139,6 +139,10 @@ test('a real account owns its ledger, keeps recorded currency, and can revoke it
 			await expect(secondary.getByRole('dialog', { name: 'New expense' })).toBeHidden();
 			await navigate(secondary, 'History');
 			await expect(expenseRow(secondary, openDraft.title).getByText('$12.34', { exact: true })).toBeVisible();
+			await navigate(secondary, 'Add expense');
+			const nextDraft = secondary.getByRole('dialog', { name: 'New expense' });
+			await expect(nextDraft.getByText('JPY · captured', { exact: true })).toBeVisible();
+			await nextDraft.getByRole('button', { name: 'Close expense sheet' }).click();
 
 			await addExpense(page, { ...openDraft, title: 'New JPY expense', amount: '1234' });
 			await navigate(page, 'History');

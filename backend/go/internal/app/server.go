@@ -164,6 +164,12 @@ func routes(pool *pgxpool.Pool, secure bool, trustedProxies []netip.Prefix, site
 		if r.TLS != nil {
 			headers.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if account := r.Header.Get(sessionAccountHeader); account != "" && !sessions.matchesAccount(r, account) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+		}
 		mux.ServeHTTP(w, r)
 	})
 }

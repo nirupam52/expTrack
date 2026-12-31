@@ -49,6 +49,22 @@ func TestBrowserExpenses(t *testing.T) {
 	owner := signIntoLedger(t, api, ownerEmail, "JPY")
 	other := signIntoLedger(t, api, otherEmail, "USD")
 
+	t.Run("browser requests stay bound to the displayed account", func(t *testing.T) {
+		stale := request{account: ownerEmail}
+		api.send(t, other.client, http.MethodGet, expensesPath, http.StatusUnauthorized, stale)
+		if got := api.send(t, other.client, http.MethodGet, csrfPath, http.StatusUnauthorized, stale); len(got.cookies) != 0 {
+			t.Fatal("stale CSRF request changed the browser cookie")
+		}
+		draft := ledgerDraft{Title: "Stale draft", Amount: "12.34", CategoryID: 1, Date: "2026-01-15"}
+		stale = draft.request(t, other.csrf)
+		stale.account = ownerEmail
+		api.send(t, other.client, http.MethodPost, expensesPath, http.StatusUnauthorized, stale)
+		api.send(t, other.client, http.MethodPost, logoutPath, http.StatusUnauthorized, stale)
+		api.getSession(t, other.client, nil, http.StatusOK).check(t, otherEmail, "USD")
+		other.history(t, nil).check(t, nil, false)
+		api.send(t, owner.client, http.MethodGet, expensesPath, http.StatusOK, request{account: ownerEmail})
+	})
+
 	t.Run("protected categories", func(t *testing.T) {
 		anonymous := newHTTPClient()
 		for _, path := range []string{categoriesPath, expensesPath, dashboardPath} {

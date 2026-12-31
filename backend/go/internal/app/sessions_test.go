@@ -33,7 +33,7 @@ func TestBrowserSessionConcurrentRotationAndIdleExpiry(t *testing.T) {
 	for _, request := range login {
 		go func() {
 			<-start
-			cookie, ok := store.rotate(requestSessionProof(request), 42)
+			cookie, ok := store.rotate(requestSessionProof(request), 42, "owner@example.com")
 			if !ok {
 				results <- nil
 				return
@@ -94,7 +94,7 @@ func TestAnonymousSessionLimitPreservesSignedInSessions(t *testing.T) {
 		return r
 	}
 
-	cookie, ok := store.rotate(requestSessionProof(request()), 42)
+	cookie, ok := store.rotate(requestSessionProof(request()), 42, "owner@example.com")
 	if !ok {
 		t.Fatal("could not sign in using a new anonymous session")
 	}
@@ -129,7 +129,7 @@ func TestBrowserSessionRevokesOnlyTargetAccount(t *testing.T) {
 		login.AddCookie(browserSessionCookie(t, csrf))
 		login.Header.Set("X-CSRF-TOKEN", token)
 
-		cookie, ok := store.rotate(requestSessionProof(login), userID)
+		cookie, ok := store.rotate(requestSessionProof(login), userID, "owner@example.com")
 		if !ok {
 			t.Fatal("sign in failed")
 		}

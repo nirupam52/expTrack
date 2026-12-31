@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { HttpError, MutationUnconfirmedError } from '$lib/api/client';
+	import { bindRequestAccount, HttpError, MutationUnconfirmedError } from '$lib/api/client';
 	import type { AccountPasswords, AuthSubmission, Dashboard as DashboardData, Expense, ExpenseDraft } from '$lib/api/types';
 	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
@@ -23,6 +23,7 @@
 		location?: 'filtered' | 'outside-window';
 	};
 	type View = 'dashboard' | 'history' | 'account';
+	type HeldDraft = { draft: ExpenseDraft; editing: Expense | null; uncertain: boolean };
 	const history = new ExpenseHistoryState();
 
 	let session = $derived(sessionStore.current);
@@ -45,7 +46,10 @@
 		dashboardData?.recentExpenses.find((expense) => expense.currency === entry?.currency)?.fractionDigits);
 	let saveUnknown = $state(false);
 	let entryStatus = $state('');
-	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
+	let suspended = $state.raw<HeldDraft | null>(null);
+	let recovery: { email: string; entry: HeldDraft } | undefined;
+	let openingEntry = false;
+	let accountChannel: BroadcastChannel | undefined;
 	let addTrigger = $state<HTMLButtonElement>();
 	let editOffset: number | undefined;
 	let confirmingDelete = $state<Expense | null>(null);
@@ -70,8 +74,34 @@
 	let profileTrigger = $state<HTMLButtonElement | null>(null);
 
 	onMount(() => {
+		if (typeof BroadcastChannel !== 'undefined') {
+			accountChannel = new BroadcastChannel('exptrack-account');
+			accountChannel.onmessage = checkSession;
+		}
 		void loadSession();
+		return () => {
+			accountChannel?.close();
+			bindRequestAccount();
+		};
 	});
+
+	function checkSession() {
+		if (session && !loading) void sessionStore.read().catch(() => {});
+	}
+
+	function checkVisibleSession() {
+		if (document.visibilityState === 'visible') checkSession();
+	}
+
+	function endSession() {
+		const held = entry && (formDirty || saveUnknown)
+			? { draft: entry, editing, uncertain: saveUnknown }
+			: suspended;
+		recovery = session && held ? { email: session.email, entry: held } : undefined;
+		sessionStore.current = null;
+		resetSession();
+		authNotice = 'Your session ended. Sign in again.';
+	}
 
 	function showView(next: View) {
 		focusVersion++;
@@ -81,6 +111,7 @@
 	}
 
 	function resetSession() {
+		bindRequestAccount();
 		history.release();
 		closeEntry();
 		confirmingDelete = null;
@@ -102,19 +133,22 @@
 		resetSession();
 		try {
 			await sessionStore.load();
-		} catch {
-			loadError = 'Unable to load your ledger. Please try again.';
-			loading = false;
-			return;
-		}
-		if (sessionStore.current) {
-			try {
-				await ledger.loadCategories();
-			} catch {
+			const account = sessionStore.current;
+			if (!account) return;
+			bindRequestAccount({ email: account.email, onEnded: endSession });
+			if (recovery?.email !== account.email) recovery = undefined;
+			await ledger.loadCategories();
+			if (sessionStore.current && recovery) {
+				suspended = recovery.entry;
+				recovery = undefined;
+			}
+		} catch (cause) {
+			if (!(cause instanceof HttpError && cause.status === 401)) {
 				loadError = 'Unable to load your ledger. Please try again.';
 			}
+		} finally {
+			loading = false;
 		}
-		loading = false;
 	}
 
 	async function authenticate({ mode, email, password, defaultCurrency }: AuthSubmission) {
@@ -124,6 +158,7 @@
 		submitting = true;
 		try {
 			await sessionStore.authenticate({ mode, email, password, defaultCurrency });
+			accountChannel?.postMessage(null);
 			await loadSession();
 		} catch {
 			error = mode === 'register' ? 'Check the account details and try again.' : 'Email or password is incorrect.';
@@ -141,11 +176,16 @@
 
 	async function saveEntry(another: boolean) {
 		if (!entry || busy) return false;
+		const draft = entry;
 		error = '';
 		submitting = true;
 		const original = editing;
 		try {
-			const saved = original ? await ledger.update(original.id, entry) : await ledger.add(entry);
+			const saved = original ? await ledger.update(original.id, draft) : await ledger.add(draft);
+			if (!sessionStore.current) {
+				if (recovery?.entry.draft === draft) recovery = undefined;
+				return false;
+			}
 			const message = `Saved “${saved.title}” · ${formatCurrency(saved)}`;
 			formDirty = false;
 			saveUnknown = false;
@@ -171,6 +211,10 @@
 			}
 			return true;
 		} catch (cause) {
+			if (!sessionStore.current) {
+				if (recovery?.entry.draft === draft && cause instanceof MutationUnconfirmedError) recovery.entry.uncertain = true;
+				return false;
+			}
 			if (isBadRequest(cause)) error = cause.detail || 'Check the amount and other expense details.';
 			else if (cause instanceof MutationUnconfirmedError) saveUnknown = true;
 			else error = 'Could not save the expense. Please try again.';
@@ -221,9 +265,11 @@
 		signingOut = true;
 		try {
 			await sessionStore.signOut();
+			recovery = undefined;
 			resetSession();
+			accountChannel?.postMessage(null);
 		} catch {
-			signOutError = 'Could not sign out. Please try again.';
+			if (sessionStore.current) signOutError = 'Could not sign out. Please try again.';
 		} finally {
 			signingOut = false;
 		}
@@ -312,7 +358,7 @@
 
 	function checkHistory() {
 		if (!entry || submitting) return;
-		suspended = { draft: { ...entry }, editing };
+		suspended = { draft: { ...entry }, editing, uncertain: true };
 		closeEntry();
 		viewHistory();
 		void tick().then(() => document.getElementById('return-to-draft')?.focus());
@@ -325,7 +371,7 @@
 		editing = draft.editing;
 		openEntry(draft.draft, trigger ?? addTrigger);
 		formDirty = true;
-		saveUnknown = true;
+		saveUnknown = draft.uncertain;
 	}
 
 	function requestEntryClose() {
@@ -341,15 +387,25 @@
 		sheet?.open(trigger);
 	}
 
-	function startAddExpense(trigger?: HTMLElement) {
-		if (entry || !session || !ready || !canLeaveForm()) return;
+	async function startAddExpense(trigger?: HTMLElement) {
+		if (entry || openingEntry || !ready || !canLeaveForm()) return;
 		if (suspended) {
 			returnToDraft(trigger);
 			return;
 		}
-		toast = null;
-		editing = null;
-		openEntry({ title: '', amount: '', categoryId: null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
+		const version = focusVersion;
+		openingEntry = true;
+		try {
+			const account = await sessionStore.read();
+			if (version !== focusVersion || busy) return;
+			toast = null;
+			editing = null;
+			openEntry({ title: '', amount: '', categoryId: null, date: today(), note: '', currency: account.defaultCurrency }, trigger);
+		} catch {
+			if (version === focusVersion) showToast('Could not check your default currency. Try again.');
+		} finally {
+			openingEntry = false;
+		}
 	}
 
 	function viewDashboard() {
@@ -389,6 +445,7 @@
 			await sessionStore.saveDefaultCurrency(currency);
 			return true;
 		} catch (cause) {
+			if (!sessionStore.current) return false;
 			currencyError = isBadRequest(cause) && cause.detail
 				? cause.detail
 				: 'Could not save the default currency. Please try again.';
@@ -405,9 +462,12 @@
 		try {
 			await sessionStore.changePassword(passwords);
 			resetSession();
+			accountChannel?.postMessage(null);
 			authNotice = 'Password changed. Sign in again.';
 			return true;
 		} catch (cause) {
+			if (!sessionStore.current) return false;
+			if (cause instanceof MutationUnconfirmedError) checkSession();
 			passwordError = isBadRequest(cause) && cause.detail
 				? cause.detail
 				: 'Could not change the password. Please try again.';
@@ -483,6 +543,7 @@
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} onbeforeunload={warnBeforeUnload} />
+<svelte:document onvisibilitychange={checkVisibleSession} />
 <svelte:head><title>ExpTrack</title><meta name="description" content="A private place to record everyday spending." /></svelte:head>
 
 <main class="app" inert={signingOut}>

@@ -11,17 +11,19 @@ import (
 )
 
 const (
-	sessionCookieName = "EXPTRACK_SESSION"
-	sessionIdleTime   = 30 * time.Minute
-	maxAnonymous      = 10_000
-	sessionSecretSize = 32
-	sessionSecretLen  = (sessionSecretSize*8 + 5) / 6 // base64url without padding
+	sessionAccountHeader = "X-ExpTrack-Account"
+	sessionCookieName    = "EXPTRACK_SESSION"
+	sessionIdleTime      = 30 * time.Minute
+	maxAnonymous         = 10_000
+	sessionSecretSize    = 32
+	sessionSecretLen     = (sessionSecretSize*8 + 5) / 6 // base64url without padding
 )
 
 type browserSession struct {
 	id        string
 	token     string
 	userID    int64
+	email     string
 	expiresAt time.Time
 	node      *list.Element
 }
@@ -63,7 +65,11 @@ func (s *sessions) csrf(w http.ResponseWriter, r *http.Request) string {
 		s.mu.Unlock()
 		return session.token
 	}
-	id, token := s.create(0, now)
+	if r.Header.Get(sessionAccountHeader) != "" {
+		s.mu.Unlock()
+		return ""
+	}
+	id, token := s.create(0, "", now)
 	s.mu.Unlock()
 	s.writeCookie(w, sessionCookie{id: id})
 	return token
@@ -81,7 +87,7 @@ func (s *sessions) acceptsCSRF(r *http.Request) bool {
 	return true
 }
 
-func (s *sessions) rotate(proof sessionProof, userID int64) (sessionCookie, bool) {
+func (s *sessions) rotate(proof sessionProof, userID int64, email string) (sessionCookie, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -91,8 +97,17 @@ func (s *sessions) rotate(proof sessionProof, userID int64) (sessionCookie, bool
 	}
 	// Revalidate and replace under the same lock so only one request can rotate this ID.
 	s.remove(previous)
-	id, _ := s.create(userID, now)
+	id, _ := s.create(userID, email, now)
 	return sessionCookie{id: id}, true
+}
+
+// The browser can assert which account its view belongs to. The cookie still
+// determines authorization; an assertion can only reject a request.
+func (s *sessions) matchesAccount(r *http.Request, email string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.active(sessionID(r), s.now())
+	return session != nil && session.userID != 0 && session.email == email
 }
 
 func (s *sessions) userID(id string) int64 {
@@ -148,7 +163,7 @@ func (s *sessions) active(id string, now time.Time) *browserSession {
 	return session
 }
 
-func (s *sessions) create(userID int64, now time.Time) (string, string) {
+func (s *sessions) create(userID int64, email string, now time.Time) (string, string) {
 	s.prune(&s.anonymous, now)
 	s.prune(&s.signedIn, now)
 	if userID == 0 && s.anonymous.Len() == maxAnonymous {
@@ -159,7 +174,7 @@ func (s *sessions) create(userID int64, now time.Time) (string, string) {
 		id := newSessionSecret()
 		if _, exists := s.byID[id]; !exists {
 			session := &browserSession{
-				id: id, token: newSessionSecret(), userID: userID, expiresAt: now.Add(sessionIdleTime),
+				id: id, token: newSessionSecret(), userID: userID, email: email, expiresAt: now.Add(sessionIdleTime),
 			}
 			session.node = s.expiryList(userID).PushBack(session)
 			s.byID[id] = session
