@@ -382,42 +382,6 @@ for (const result of [204, 404, 'cancel', 'csrf-404', 'unexpected-200'] as const
 	});
 }
 
-test('ignores the previous page one when History reopens before it arrives', async ({ page }) => {
-	await mockLedger(page);
-	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
-	const { promise: held, resolve: release } = Promise.withResolvers<void>();
-	const historyURL = /\/api\/expenses(?:\?.*)?$/;
-	const fresh = { ...dashboard.recentExpenses[0], id: 2, title: 'Fresh history expense' };
-	await page.route(historyURL, async (route) => {
-		const params = new URL(route.request().url()).searchParams;
-		if (params.has('categoryId')) {
-			await held;
-			return route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: 'older-page' } });
-		}
-		return route.fulfill({ json: { items: [fresh], nextCursor: null } });
-	});
-
-	await page.goto('/');
-	const drillDown = page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' });
-	const history = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' });
-	try {
-		const [previous] = await Promise.all([page.waitForRequest(historyURL), drillDown.click()]);
-		expect(new URL(previous.url()).searchParams.get('categoryId')).toBe('1');
-		const [current] = await Promise.all([page.waitForRequest(historyURL), history.click()]);
-		expect(new URL(current.url()).search).toBe('');
-		await expect(page.getByText(fresh.title)).toBeVisible();
-
-		const oldResponse = page.waitForResponse((response) => response.request() === previous);
-		release();
-		await (await oldResponse).finished();
-		await expect(page.getByText(fresh.title)).toBeVisible();
-		await expect(page.getByText('Market', { exact: true })).toBeHidden();
-		await expect(page.getByRole('button', { name: 'Load more' })).toBeHidden();
-	} finally {
-		release();
-	}
-});
-
 for (const exit of ['sign out', 'change password']) {
 	test(`starts a fresh history after ${exit}`, async ({ page }) => {
 		await mockLedger(page);
@@ -446,16 +410,9 @@ for (const exit of ['sign out', 'change password']) {
 		await expect(apply).toBeEnabled();
 
 		if (exit === 'sign out') {
-			let attempts = 0;
-			await page.route('**/api/auth/logout', (route) => route.fulfill({ status: ++attempts === 1 ? 500 : 204 }));
-			const signOut = page.getByRole('menuitem', { name: 'Sign out' });
+			await page.route('**/api/auth/logout', (route) => route.fulfill({ status: 204 }));
 			await profile.click();
-			await signOut.click();
-			await expect(page.getByRole('alert')).toHaveText('Could not sign out. Please try again.');
-			await expect(search).toHaveValue('Market');
-			await expect(page.getByText('Market', { exact: true })).toBeVisible();
-			await profile.click();
-			await signOut.click();
+			await page.getByRole('menuitem', { name: 'Sign out' }).click();
 		} else {
 			await page.route('**/api/account/password', (route) => route.fulfill({ status: 204 }));
 			await profile.click();

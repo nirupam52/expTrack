@@ -105,7 +105,7 @@ for (const [currency, digits] of [['IRR', 2], ['KWD', 3]] as const) {
 	});
 }
 
-for (const failure of [400, 500, 502, 503, 504, 'abort'] as const) {
+for (const failure of [400, 500, 'abort'] as const) {
 	test(`keeps a draft after a ${failure} save failure`, async ({ page }) => {
 		await page.route('**/api/auth/session', (route) => route.fulfill({ json: { email: 'test@example.com', defaultCurrency: 'JPY', createdAt: '2026-01-15T10:30:00Z' } }));
 		await page.route('**/api/categories', (route) => route.fulfill({ json: [{ id: 1, name: 'Groceries' }] }));

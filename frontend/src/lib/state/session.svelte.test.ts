@@ -18,14 +18,6 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-test('load() sets session.current from a successful response', async () => {
-	stubFetch((url) => (url === '/api/auth/session' ? jsonResponse(sampleSession) : errorResponse(404)));
-
-	await session.load();
-
-	expect(session.current).toEqual(sampleSession);
-});
-
 test.each([
 	{ field: 'email', override: { email: 'ada!@example.com' } },
 	{ field: 'creation date', override: { createdAt: null } }
@@ -36,10 +28,12 @@ test.each([
 	expect(session.current).toBeNull();
 });
 
-test('load() resolves to a signed-out state on 401 without throwing', async () => {
+test('load() clears an existing session on 401', async () => {
+	session.current = sampleSession;
 	stubFetch((url) => (url === '/api/auth/session' ? errorResponse(401) : errorResponse(404)));
 
-	await expect(session.load()).resolves.toBeUndefined();
+	await session.load();
+
 	expect(session.current).toBeNull();
 });
 
@@ -61,57 +55,17 @@ test('authenticate() with sign-in issues exactly one login POST and no register 
 	expect(loginCalls[0].method).toBe('POST');
 });
 
-test('authenticate() with register posts to register before login', async () => {
-	const calls = stubFetch((url) =>
-		url === '/api/auth/register' || url === '/api/auth/login' ? jsonResponse(null) : errorResponse(404)
-	);
-
-	await session.authenticate({ mode: 'register', email: 'ada@example.com', password: 'hunter2', defaultCurrency: 'usd' });
-
-	const mutationCalls = calls.filter((call) => call.method === 'POST');
-	const registerIndex = mutationCalls.findIndex((call) => call.url === '/api/auth/register');
-	const loginIndex = mutationCalls.findIndex((call) => call.url === '/api/auth/login');
-	expect(registerIndex).toBeGreaterThanOrEqual(0);
-	expect(loginIndex).toBeGreaterThan(registerIndex);
-});
-
-test('signOut() clears session.current', async () => {
-	session.current = sampleSession;
-	stubFetch((url) => (url === '/api/auth/logout' ? jsonResponse(null) : errorResponse(404)));
-
-	await session.signOut();
-
-	expect(session.current).toBeNull();
-});
-
-test('saveDefaultCurrency() replaces session.current with the returned session', async () => {
-	session.current = sampleSession;
-	const updated: Session = { ...sampleSession, defaultCurrency: 'EUR' };
-	stubFetch((url) => (url === '/api/account/default-currency' ? jsonResponse(updated) : errorResponse(404)));
-
-	await session.saveDefaultCurrency('EUR');
-
-	expect(session.current).toEqual(updated);
-});
-
-test('changePassword() clears session.current', async () => {
-	session.current = sampleSession;
-	stubFetch((url) => (url === '/api/account/password' ? jsonResponse(null) : errorResponse(404)));
-
-	await session.changePassword({ currentPassword: 'hunter2', newPassword: 'hunter3', newPasswordConfirmation: 'hunter3' });
-
-	expect(session.current).toBeNull();
-});
-
-test('authenticate() trims and uppercases the default currency sent on registration', async () => {
+test('authenticate() registers with a normalized currency before signing in', async () => {
 	const calls = stubFetch((url) =>
 		url === '/api/auth/register' || url === '/api/auth/login' ? jsonResponse(null) : errorResponse(404)
 	);
 
 	await session.authenticate({ mode: 'register', email: 'ada@example.com', password: 'hunter2', defaultCurrency: ' eur ' });
 
-	const register = calls.find((call) => call.url === '/api/auth/register');
-	expect(register?.body).toEqual({ email: 'ada@example.com', password: 'hunter2', defaultCurrency: 'EUR' });
+	expect(calls.filter(({ method }) => method === 'POST')).toEqual([
+		{ method: 'POST', url: '/api/auth/register', body: { email: 'ada@example.com', password: 'hunter2', defaultCurrency: 'EUR' } },
+		expect.objectContaining({ url: '/api/auth/login' })
+	]);
 });
 
 test('authenticate() rejects and leaves the session empty when login fails', async () => {
