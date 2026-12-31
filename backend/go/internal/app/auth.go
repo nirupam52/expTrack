@@ -38,9 +38,14 @@ func (api *authAPI) limitAttempts(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (api *authAPI) csrf(w http.ResponseWriter, r *http.Request) {
+	token := api.sessions.csrf(w, r)
+	if token == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Token string `json:"token"`
-	}{Token: api.sessions.csrf(w, r)})
+	}{Token: token})
 }
 
 func (api *authAPI) session(w http.ResponseWriter, r *http.Request, userID int64) {

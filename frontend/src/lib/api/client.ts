@@ -37,8 +37,26 @@ async function parseJson<T>(response: Response, schema: ZodType<T>) {
 	return schema.parse(body);
 }
 
-async function fetchJson<T>(path: string, schema: ZodType<T>, init?: RequestInit): Promise<T> {
-	const response = await fetch(path, { credentials: 'same-origin', ...init });
+type AccountScope = { email: string; onEnded: () => void };
+let accountScope: AccountScope | undefined;
+
+export function bindRequestAccount(scope?: AccountScope) {
+	accountScope = scope;
+}
+
+async function request(path: string, scope: AccountScope | undefined, init?: RequestInit) {
+	const headers = new Headers(init?.headers);
+	if (scope) headers.set('X-ExpTrack-Account', scope.email);
+	const response = await fetch(path, { credentials: 'same-origin', ...init, headers });
+	if (response.status === 401 && scope && scope === accountScope) {
+		accountScope = undefined;
+		scope.onEnded();
+	}
+	return response;
+}
+
+async function fetchJson<T>(path: string, schema: ZodType<T>, scope = accountScope): Promise<T> {
+	const response = await request(path, scope);
 	if (!response.ok) throw await responseError(response);
 	return parseJson(response, schema);
 }
@@ -49,8 +67,8 @@ function requestBody(body: unknown, contentType: string): BodyInit {
 	throw new TypeError(`Unsupported request content type: ${contentType}`);
 }
 
-async function csrfToken() {
-	return (await fetchJson('/api/auth/csrf', csrfSchema)).token;
+async function csrfToken(scope: AccountScope | undefined) {
+	return (await fetchJson('/api/auth/csrf', csrfSchema, scope)).token;
 }
 
 export function get<T>(path: string, schema: ZodType<T>) {
@@ -88,11 +106,13 @@ async function mutationError(response: Response) {
 }
 
 async function sendMutation(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, contentType = 'application/json') {
-	const headers: Record<string, string> = { 'X-CSRF-TOKEN': await csrfToken() };
+	const scope = accountScope;
+	const headers: Record<string, string> = { 'X-CSRF-TOKEN': await csrfToken(scope) };
+	if (scope !== accountScope) throw new HttpError(401);
 	if (body !== undefined) headers['Content-Type'] = contentType;
 	const encoded = body === undefined ? undefined : requestBody(body, contentType);
 	try {
-		return await fetch(path, { method, credentials: 'same-origin', headers, body: encoded });
+		return await request(path, scope, { method, headers, body: encoded });
 	} catch (cause) {
 		throw new MutationUnconfirmedError(cause);
 	}

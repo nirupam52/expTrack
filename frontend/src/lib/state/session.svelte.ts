@@ -16,7 +16,7 @@ class SessionStore {
 	 */
 	async load(): Promise<void> {
 		try {
-			this.current = await get('/api/auth/session', sessionSchema);
+			this.current = await this.read();
 		} catch (cause) {
 			if (cause instanceof HttpError && cause.status === 401) {
 				this.current = null;
@@ -24,6 +24,10 @@ class SessionStore {
 			}
 			throw cause;
 		}
+	}
+
+	read(): Promise<Session> {
+		return get('/api/auth/session', sessionSchema);
 	}
 
 	/** Registers (if requested) and signs in. Does not reload the session. */
