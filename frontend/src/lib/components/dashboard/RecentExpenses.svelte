@@ -7,21 +7,11 @@
 		names: Map<number, string>;
 		stale: boolean;
 		onViewHistory: () => void;
-		onEditExpense?: (expense: Expense, trigger: HTMLButtonElement) => void;
+		onEditExpense: (expense: Expense, trigger: HTMLButtonElement) => void;
 	} = $props();
 
 	const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 </script>
-
-{#snippet row(expense: Expense, category: string)}
-	<span class="monogram" aria-hidden="true">{category.slice(0, 2).toUpperCase()}</span>
-	<span class="expense-copy">
-		<strong>{expense.title}</strong>
-		<span class="expense-meta">{category} · <time datetime={expense.date}>{dateFormat.format(new Date(`${expense.date}T00:00:00Z`))}</time></span>
-	</span>
-	<span class="expense-amount">{formatCurrency(expense)}</span>
-	{#if onEditExpense}<span class="chevron" aria-hidden="true">›</span>{/if}
-{/snippet}
 
 <section class="recent-expenses" aria-labelledby="recent-title">
 	<div class="section-heading">
@@ -35,13 +25,15 @@
 			{#each expenses as expense (expense.id)}
 				{@const category = names.get(expense.categoryId) ?? 'Unknown category'}
 				<li>
-					{#if onEditExpense}
-						<button class="expense-row editable" data-expense-id={expense.id} aria-label={`Edit ${expense.title}`} onclick={(event) => onEditExpense?.(expense, event.currentTarget)}>
-							{@render row(expense, category)}
-						</button>
-					{:else}
-						<div class="expense-row">{@render row(expense, category)}</div>
-					{/if}
+					<button class="expense-row" data-expense-id={expense.id} aria-label={`Edit ${expense.title}`} onclick={(event) => onEditExpense(expense, event.currentTarget)}>
+						<span class="monogram" aria-hidden="true">{category.slice(0, 2).toUpperCase()}</span>
+						<span class="expense-copy">
+							<strong>{expense.title}</strong>
+							<span class="expense-meta">{category} · <time datetime={expense.date}>{dateFormat.format(new Date(`${expense.date}T00:00:00Z`))}</time></span>
+						</span>
+						<span class="expense-amount">{formatCurrency(expense)}</span>
+						<span class="chevron" aria-hidden="true">›</span>
+					</button>
 				</li>
 			{/each}
 		</ul>
@@ -99,22 +91,18 @@
 		background: transparent;
 		border: 0;
 		color: var(--color-text);
+		cursor: pointer;
 		display: grid;
 		gap: clamp(.375rem, 2vw, .75rem);
-		grid-template-columns: 2.25rem minmax(0, 1fr) fit-content(45%);
+		grid-template-columns: 2.25rem minmax(0, 1fr) fit-content(45%) .5rem;
 		min-height: 3.625rem;
 		padding: .375rem 0;
 		text-align: left;
 		width: 100%;
 	}
 
-	.editable {
-		cursor: pointer;
-		grid-template-columns: 2.25rem minmax(0, 1fr) fit-content(45%) .5rem;
-	}
-
-	.editable:hover strong,
-	.editable:focus-visible strong {
+	.expense-row:hover strong,
+	.expense-row:focus-visible strong {
 		text-decoration: underline;
 	}
 

@@ -34,9 +34,8 @@
 		if (trigger?.isConnected) trigger.focus({ preventScroll: true });
 	}
 
-	export function focusInitial() {
-		const target = body.querySelector<HTMLElement>('[data-sheet-initial-focus]') ??
-			body.querySelector<HTMLInputElement>('input[inputmode="decimal"]');
+	function focusInitial() {
+		const target = body.querySelector<HTMLElement>('[data-sheet-initial-focus]');
 		target?.focus({ preventScroll: true });
 		scheduleReveal();
 	}
