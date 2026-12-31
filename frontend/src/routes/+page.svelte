@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { HttpError } from '$lib/api/client';
+	import { HttpError, MutationUnconfirmedError } from '$lib/api/client';
 	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft, ExpenseHistoryFilters } from '$lib/api/types';
 	import { session as sessionStore } from '$lib/state/session.svelte';
 	import { ledger } from '$lib/state/ledger.svelte';
@@ -87,6 +87,7 @@
 	}
 
 	async function addExpense(draft: ExpenseDraft) {
+		if (submitting) return false;
 		error = '';
 		submitting = true;
 		try {
@@ -94,7 +95,9 @@
 			formDirty = false;
 			return true;
 		} catch (cause) {
-			error = expenseError(cause, 'Could not save the expense. Please try again.');
+			error = cause instanceof MutationUnconfirmedError
+				? 'Save status unknown. Saving again can create a duplicate, even if History does not show the expense.'
+				: expenseError(cause, 'Could not save the expense. Please try again.');
 			return false;
 		} finally {
 			submitting = false;
@@ -102,7 +105,7 @@
 	}
 
 	async function updateExpense(draft: ExpenseDraft) {
-		if (!editing) return false;
+		if (!editing || submitting) return false;
 		error = '';
 		submitting = true;
 		try {
@@ -194,6 +197,7 @@
 	}
 
 	function canLeaveForm() {
+		if (submitting) return false;
 		if (view === 'add') return !formDirty || window.confirm('Discard the changes to this expense?');
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
@@ -325,10 +329,10 @@
 	<header>
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}>ExpTrack</a>
 		{#if session}
-			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={() => viewHistory()}>History</button></nav>
+			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={submitting}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={submitting}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={() => viewHistory()} disabled={submitting}>History</button></nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
-					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown}>Profile</button>
+					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={submitting}>Profile</button>
 					{#if profileMenuOpen}
 						<div class="profile-menu" role="menu" tabindex="-1" aria-label="Profile" onkeydown={profileMenuKeydown}>
 							<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>

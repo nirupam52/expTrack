@@ -37,36 +37,42 @@
 	}
 </script>
 
-<form class="form-stack" oninput={onDirty} onsubmit={submit}>
-	<label class="field">
-		What was it?
-		<input bind:value={title} maxlength="120" placeholder="Coffee" autocomplete="off" required />
-	</label>
-	<div class="form-pair">
+<form oninput={onDirty} onsubmit={submit}>
+	<fieldset class="form-stack" disabled={submitting}>
 		<label class="field">
-			Amount
-			<input bind:value={amount} inputmode="decimal" placeholder="12.34" required />
+			What was it?
+			<input bind:value={title} maxlength="120" placeholder="Coffee" autocomplete="off" required />
 		</label>
-		<label class="field">
-			Category
-			<select bind:value={category} required>
-				{#each categories as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
-			</select>
-		</label>
-	</div>
-	<div class="form-pair">
-		<label class="field">
-			Date
-			<input bind:value={date} type="date" required />
-		</label>
-		<label class="field">
-			Note <span>(optional)</span>
-			<input bind:value={note} maxlength="500" placeholder="Anything useful" />
-		</label>
-	</div>
-	{#if error}<p class="error" role="alert">{error}</p>{/if}
-	<div class="form-actions">
-		{#if onCancel}<button class="quiet" type="button" onclick={onCancel}>Cancel</button>{/if}
-		<button class="primary" disabled={submitting}>{submitting ? 'Saving…' : submitLabel}</button>
-	</div>
+		<div class="form-pair">
+			<label class="field">
+				Amount
+				<input bind:value={amount} inputmode="decimal" placeholder="12.34" required />
+			</label>
+			<label class="field">
+				Category
+				<select bind:value={category} required>
+					{#each categories as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+				</select>
+			</label>
+		</div>
+		<div class="form-pair">
+			<label class="field">
+				Date
+				<input bind:value={date} type="date" required />
+			</label>
+			<label class="field">
+				Note <span>(optional)</span>
+				<input bind:value={note} maxlength="500" placeholder="Anything useful" />
+			</label>
+		</div>
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
+		<div class="form-actions">
+			{#if onCancel}<button class="quiet" type="button" onclick={onCancel}>Cancel</button>{/if}
+			<button class="primary">{submitting ? 'Saving…' : submitLabel}</button>
+		</div>
+	</fieldset>
 </form>
+
+<style>
+	fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+</style>
