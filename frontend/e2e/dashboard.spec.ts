@@ -36,6 +36,11 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 
 	const navigation = page.getByRole('navigation', { name: 'Main navigation' });
 	await expect(navigation).toHaveCSS('position', 'fixed');
+	const add = navigation.getByRole('button', { name: 'Add expense', exact: true });
+	await expect(add).toContainText('Add expense');
+	const addBox = await add.boundingBox();
+	expect(addBox!.width).toBeGreaterThanOrEqual(44);
+	expect(addBox!.height).toBeGreaterThanOrEqual(44);
 	const expense = page.locator('.recent-expenses li');
 	await expect(expense).toBeVisible();
 	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -54,6 +59,7 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 });
 
 test('uses dark native controls and full-size text actions', async ({ page }) => {
+	await page.emulateMedia({ colorScheme: 'dark' });
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
 	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } }));
@@ -63,7 +69,7 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 	await expect(page.getByRole('heading', { name: 'Expense history' })).toBeVisible();
 	await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
-	expect(await page.locator('html').evaluate((element) => getComputedStyle(element).colorScheme)).toBe('dark');
+	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 	const sizes = await page.locator('button, input, select').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
 	expect(sizes.every((box) => box.width >= 44 && box.height >= 44)).toBe(true);
 });
@@ -345,6 +351,7 @@ for (const exit of ['sign out', 'change password']) {
 			await page.route('**/api/account/password', (route) => route.fulfill({ status: 204 }));
 			await profile.click();
 			await page.getByRole('menuitem', { name: 'Account settings' }).click();
+			await page.getByRole('button', { name: 'Change password' }).click();
 			await page.getByLabel('Current password').fill('old-password-1234');
 			await page.getByLabel('New password', { exact: true }).fill('fresh-password-5678');
 			await page.getByLabel('Confirm new password').fill('fresh-password-5678');

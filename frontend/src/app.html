@@ -2,7 +2,20 @@
 <html lang="en">
 	<head>
 		<meta charset="utf-8" />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<script>
+			(() => {
+				const root = document.documentElement;
+				const dark = matchMedia('(prefers-color-scheme: dark)');
+				const updateSystemTheme = () => root.toggleAttribute('data-system-dark', dark.matches);
+				updateSystemTheme();
+				dark.addEventListener('change', updateSystemTheme);
+				try {
+					const theme = localStorage.getItem('exptrack-theme');
+					if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+				} catch {}
+			})();
+		</script>
 		<meta name="text-scale" content="scale" />
 		%sveltekit.head%
 	</head>
