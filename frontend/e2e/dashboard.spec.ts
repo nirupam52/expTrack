@@ -456,6 +456,34 @@ test('warns of duplicates only when an attempted create is unconfirmed', async (
 	expect(posts).toBe(2);
 });
 
+test('Account Back keeps History pages and unapplied search', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	const market = dashboard.recentExpenses[0];
+	const older = { ...market, id: 2, title: 'Older market' };
+	const reads: Array<string | null> = [];
+	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+		const cursor = new URL(route.request().url()).searchParams.get('cursor');
+		reads.push(cursor);
+		return route.fulfill({ json: { items: cursor ? [older] : [market], nextCursor: cursor ? null : 'older' } });
+	});
+
+	await page.goto('/');
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: 'Load more' }).click();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	const search = page.getByLabel('Search title or note');
+	await search.fill('unapplied draft');
+	await page.getByRole('button', { name: 'Profile' }).click();
+	await page.getByRole('menuitem', { name: 'Account settings' }).click();
+	await page.getByRole('button', { name: 'Back' }).click();
+
+	await expect(search).toHaveValue('unapplied draft');
+	await expect(page.getByText(market.title, { exact: true })).toBeVisible();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	expect(reads).toEqual([null, 'older']);
+});
+
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { ...dashboard, currencies: [] } }));

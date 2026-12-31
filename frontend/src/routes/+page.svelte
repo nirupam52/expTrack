@@ -54,6 +54,7 @@
 
 	function resetSession() {
 		history.release();
+		accountFromHistory = false;
 		view = 'dashboard';
 		editing = null;
 		formDirty = false;
