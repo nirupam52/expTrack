@@ -55,37 +55,16 @@ async function request(path: string, scope: AccountScope | undefined, init?: Req
 	return response;
 }
 
-async function fetchJson<T>(path: string, schema: ZodType<T>, scope = accountScope): Promise<T> {
-	const response = await request(path, scope);
+export async function get<T>(path: string, schema: ZodType<T>): Promise<T> {
+	const response = await request(path, accountScope);
 	if (!response.ok) throw await responseError(response);
 	return parseJson(response, schema);
 }
 
-function requestBody(body: unknown, contentType: string): BodyInit {
-	if (contentType === 'application/json') return JSON.stringify(body);
-	if (body instanceof URLSearchParams) return body;
-	throw new TypeError(`Unsupported request content type: ${contentType}`);
-}
-
-async function csrfToken(scope: AccountScope | undefined) {
-	return (await fetchJson('/api/auth/csrf', csrfSchema, scope)).token;
-}
-
-export function get<T>(path: string, schema: ZodType<T>) {
-	return fetchJson(path, schema);
-}
-
-export function post<T>(path: string, body: unknown, responseSchema: ZodType<T>, contentType?: string): Promise<T>;
-export function post(path: string, body: unknown, contentType?: string): Promise<void>;
-export function post<T>(
-	path: string,
-	body: unknown,
-	responseSchemaOrContentType?: ZodType<T> | string,
-	requestedContentType = 'application/json'
-): Promise<T | void> {
-	const responseSchema = typeof responseSchemaOrContentType === 'string' ? undefined : responseSchemaOrContentType;
-	const contentType = typeof responseSchemaOrContentType === 'string' ? responseSchemaOrContentType : requestedContentType;
-	return mutate('POST', path, body, responseSchema, contentType);
+export function post<T>(path: string, body: unknown, responseSchema: ZodType<T>): Promise<T>;
+export function post(path: string, body: unknown): Promise<void>;
+export function post<T>(path: string, body: unknown, responseSchema?: ZodType<T>): Promise<T | void> {
+	return mutate('POST', path, body, responseSchema);
 }
 
 export function put<T>(path: string, body: unknown, responseSchema: ZodType<T>): Promise<T> {
@@ -105,12 +84,19 @@ async function mutationError(response: Response) {
 	return response.status < 500 && response.status !== 408 ? cause : new MutationUnconfirmedError(cause);
 }
 
-async function sendMutation(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, contentType = 'application/json') {
+async function sendMutation(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) {
 	const scope = accountScope;
-	const headers: Record<string, string> = { 'X-CSRF-TOKEN': await csrfToken(scope) };
+	const { token } = await get('/api/auth/csrf', csrfSchema);
 	if (scope !== accountScope) throw new HttpError(401);
-	if (body !== undefined) headers['Content-Type'] = contentType;
-	const encoded = body === undefined ? undefined : requestBody(body, contentType);
+	const headers: Record<string, string> = { 'X-CSRF-TOKEN': token };
+	let encoded: BodyInit | undefined;
+	if (body instanceof URLSearchParams) {
+		headers['Content-Type'] = 'application/x-www-form-urlencoded';
+		encoded = body;
+	} else if (body !== undefined) {
+		headers['Content-Type'] = 'application/json';
+		encoded = JSON.stringify(body);
+	}
 	try {
 		return await request(path, scope, { method, headers, body: encoded });
 	} catch (cause) {
@@ -121,11 +107,10 @@ async function sendMutation(method: 'POST' | 'PUT' | 'DELETE', path: string, bod
 async function mutate<T>(
 	method: 'POST' | 'PUT',
 	path: string,
-	body?: unknown,
-	responseSchema?: ZodType<T>,
-	contentType?: string
+	body: unknown,
+	responseSchema?: ZodType<T>
 ): Promise<T | void> {
-	const response = await sendMutation(method, path, body, contentType);
+	const response = await sendMutation(method, path, body);
 	if (!response.ok) throw await mutationError(response);
 	if (!responseSchema) return;
 	try {
