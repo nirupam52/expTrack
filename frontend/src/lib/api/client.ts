@@ -14,6 +14,12 @@ export class HttpError extends Error {
 	}
 }
 
+export class MutationUnconfirmedError extends Error {
+	constructor(cause: unknown) {
+		super('Could not confirm the mutation', { cause });
+	}
+}
+
 async function responseError(response: Response) {
 	const body: unknown = response.headers.get('content-type')?.includes('json')
 		? await response.json().catch(() => null)
@@ -81,12 +87,13 @@ async function mutate<T>(
 ): Promise<T | void> {
 	const headers: Record<string, string> = { 'X-CSRF-TOKEN': await csrfToken() };
 	if (body !== undefined) headers['Content-Type'] = contentType;
-	const response = await fetch(path, {
-		method,
-		credentials: 'same-origin',
-		headers,
-		body: body === undefined ? undefined : requestBody(body, contentType)
-	});
-	if (!response.ok) throw await responseError(response);
-	return responseSchema ? parseJson(response, responseSchema) : undefined;
+	const encoded = body === undefined ? undefined : requestBody(body, contentType);
+	try {
+		const response = await fetch(path, { method, credentials: 'same-origin', headers, body: encoded });
+		if (!response.ok) throw await responseError(response);
+		return responseSchema ? await parseJson(response, responseSchema) : undefined;
+	} catch (cause) {
+		if (cause instanceof HttpError && cause.status < 500 && cause.status !== 408) throw cause;
+		throw new MutationUnconfirmedError(cause);
+	}
 }

@@ -362,6 +362,93 @@ for (const exit of ['sign out', 'change password']) {
 	});
 }
 
+for (const operation of ['create', 'edit'] as const) {
+	test(`protects the expense draft and History during a pending ${operation}`, async ({ page }) => {
+		await mockLedger(page);
+		const expense = dashboard.recentExpenses[0];
+		const saved = { ...expense, title: 'Saved expense' };
+		const hold = Promise.withResolvers<void>();
+		const dispatched = Promise.withResolvers<void>();
+		let committed = false;
+		let historyReads = 0;
+		await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+		await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+		await page.route(/\/api\/expenses(?:\?.*)?$/, async (route) => {
+			if (route.request().method() === 'POST') {
+				dispatched.resolve();
+				await hold.promise;
+				committed = true;
+				return route.fulfill({ status: 201, json: saved });
+			}
+			historyReads++;
+			return route.fulfill({ json: { items: committed ? [saved] : [expense], nextCursor: null } });
+		});
+		await page.route('**/api/expenses/1', async (route) => {
+			dispatched.resolve();
+			await hold.promise;
+			committed = true;
+			return route.fulfill({ json: saved });
+		});
+
+		await page.goto('/');
+		const nav = page.getByRole('navigation', { name: 'Main navigation' });
+		const history = nav.getByRole('button', { name: 'History' });
+		if (operation === 'edit') {
+			await history.click();
+			await page.getByRole('button', { name: 'Edit', exact: true }).click();
+		} else {
+			await nav.getByRole('button', { name: 'Add expense' }).click();
+			await page.getByLabel('Amount').fill('30.00');
+		}
+		const title = page.getByLabel('What was it?');
+		await title.fill(saved.title);
+		await page.getByRole('button', { name: operation === 'create' ? 'Save expense' : 'Save changes' }).click();
+		try {
+			await dispatched.promise;
+			await expect(title).toBeDisabled();
+			await expect(history).toBeDisabled();
+			await expect(page.getByRole('button', { name: 'Profile' })).toBeDisabled();
+			if (operation === 'edit') await expect(page.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+			await page.getByRole('link', { name: 'ExpTrack' }).click();
+			await expect(title).toHaveValue(saved.title);
+			expect(historyReads).toBe(operation === 'create' ? 0 : 1);
+		} finally {
+			hold.resolve();
+		}
+		if (operation === 'create') await history.click();
+		await expect(page.getByText(saved.title, { exact: true })).toBeVisible();
+		expect(historyReads).toBe(operation === 'create' ? 1 : 2);
+	});
+}
+
+test('warns of duplicates only when an attempted create is unconfirmed', async ({ page }) => {
+	await mockLedger(page);
+	let csrfFails = true;
+	let posts = 0;
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	await page.route('**/api/auth/csrf', (route) => csrfFails
+		? route.fulfill({ status: 500 })
+		: route.fulfill({ json: { token: 'test-token' } }));
+	await page.route('**/api/expenses', (route) => route.fulfill({ status: ++posts === 1 ? 400 : 500 }));
+
+	await page.goto('/');
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Add expense' }).click();
+	await page.getByLabel('What was it?').fill('Coffee');
+	await page.getByLabel('Amount').fill('4.00');
+	const save = page.getByRole('button', { name: 'Save expense' });
+	const error = page.getByRole('alert');
+	await save.click();
+	await expect(error).toHaveText('Could not save the expense. Please try again.');
+	expect(posts).toBe(0);
+	csrfFails = false;
+	await save.click();
+	await expect(error).toHaveText('Enter a title, positive amount, category, and date.');
+	await save.click();
+	await expect(error).toContainText('Saving again can create a duplicate');
+	await expect(page.getByLabel('What was it?')).toHaveValue('Coffee');
+	expect(posts).toBe(2);
+});
+
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: { ...dashboard, currencies: [] } }));
