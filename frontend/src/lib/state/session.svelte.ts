@@ -35,7 +35,7 @@ class SessionStore {
 		if (mode === 'register') {
 			await post('/api/auth/register', { email, password, defaultCurrency: defaultCurrency.trim().toUpperCase() });
 		}
-		await post('/api/auth/login', new URLSearchParams({ username: email, password }), 'application/x-www-form-urlencoded');
+		await post('/api/auth/login', new URLSearchParams({ username: email, password }));
 	}
 
 	async signOut(): Promise<void> {
