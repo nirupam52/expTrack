@@ -104,13 +104,12 @@ test('update() issues a PUT to the expense path', async () => {
 	expect(call?.body).toEqual(draft);
 });
 
-test('remove() issues a DELETE to the expense path', async () => {
-	const calls = stubFetch((url) => (url === '/api/expenses/42' ? jsonResponse(undefined) : errorResponse(404)));
+test.each([[204, 'deleted'], [404, 'absent']] as const)('remove() reports DELETE %i as %s', async (status, outcome) => {
+	stubFetch((url, method) => url === '/api/expenses/42' && method === 'DELETE'
+		? new Response(null, { status })
+		: errorResponse(500));
 
-	await ledger.remove(42);
-
-	const call = calls.find((entry) => entry.method === 'DELETE' && entry.url === '/api/expenses/42');
-	expect(call).toBeDefined();
+	await expect(ledger.remove(42)).resolves.toBe(outcome);
 });
 
 test('loadCategories() sets ledger.categories from the response', async () => {

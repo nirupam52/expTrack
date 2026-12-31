@@ -50,7 +50,7 @@ class LedgerStore {
 		return put(`/api/expenses/${expenseId}`, draft, expenseSchema);
 	}
 
-	remove(expenseId: number): Promise<void> {
+	remove(expenseId: number) {
 		return del(`/api/expenses/${expenseId}`);
 	}
 }

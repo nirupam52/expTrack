@@ -7,36 +7,52 @@
 </script>
 
 <section class="month-total" aria-label={`Total spending in ${currency.currency}`}>
-	<p>Spent this month</p><strong>{formatCurrency({ amountMinor: currency.totalMinor, currency: currency.currency, fractionDigits: currency.fractionDigits })}</strong><span>Across {categoryCount} {categoryCount === 1 ? 'category' : 'categories'}</span>
+	<p class="label">Spent in {currency.currency}</p>
+	<strong>{formatCurrency({ amountMinor: currency.totalMinor, currency: currency.currency, fractionDigits: currency.fractionDigits })}</strong>
+	<p class="detail">{categoryCount} {categoryCount === 1 ? 'category' : 'categories'} · other currencies are totalled separately</p>
 </section>
 
 <style>
 	.month-total {
-		background: var(--color-surface-raised);
-		border: 1px solid var(--color-primary);
+		background: var(--color-summary);
+		border-radius: 1.375rem;
+		color: #f4f1e8;
 		display: grid;
-		gap: .55rem;
-		padding: 1.25rem;
+		overflow: hidden;
+		padding: 1.125rem 1.25rem;
+		position: relative;
 	}
 
-	.month-total p {
-		color: #d6e5e0;
-		font-size: .71rem;
-		font-weight: 800;
-		letter-spacing: .09em;
+	.month-total::after {
+		border: 1px solid rgb(255 255 255 / .12);
+		border-radius: 50%;
+		box-shadow: 0 0 0 22px rgb(255 255 255 / .03), 0 0 0 44px rgb(255 255 255 / .03);
+		content: '';
+		height: 13.75rem;
+		pointer-events: none;
+		position: absolute;
+		right: -3.75rem;
+		top: -2.5rem;
+		width: 13.75rem;
+	}
+
+	.label {
+		font-size: .69rem;
+		font-weight: 700;
+		letter-spacing: .14em;
+		margin: 0;
 		text-transform: uppercase;
 	}
 
 	.month-total strong {
-		color: var(--color-white);
-		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-		font-size: clamp(2rem, 9vw, 3rem);
-		letter-spacing: -.07em;
+		font: 400 clamp(2rem, 11vw, 2.75rem)/1.05 Georgia, serif;
+		letter-spacing: -.02em;
+		margin: .5rem 0 .375rem;
+		overflow-wrap: anywhere;
 	}
 
-	.month-total span {
-		color: var(--color-label);
-		font-size: .85rem;
-		font-weight: 700;
+	.detail {
+		font-size: .8125rem;
+		margin: 0;
 	}
 </style>

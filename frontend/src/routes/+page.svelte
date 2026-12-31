@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { flushSync, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { HttpError, MutationUnconfirmedError } from '$lib/api/client';
-	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft } from '$lib/api/types';
+	import type { AccountPasswords, AuthSubmission, Dashboard as DashboardData, Expense, ExpenseDraft } from '$lib/api/types';
 	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
 	import { ledger } from '$lib/state/ledger.svelte';
@@ -10,16 +10,19 @@
 	import AccountSettings from '$lib/components/AccountSettings.svelte';
 	import Dashboard from '$lib/components/Dashboard.svelte';
 	import ExpenseHistory from '$lib/components/ExpenseHistory.svelte';
-	import ExpenseForm from '$lib/components/ExpenseForm.svelte';
+	import DaybookEntry from '$lib/components/DaybookEntry.svelte';
+	import ExpenseSheet from '$lib/components/ExpenseSheet.svelte';
+	import ExpenseDeleteDialog from '$lib/components/ExpenseDeleteDialog.svelte';
 	import { today } from '$lib/utils/date';
-	import { amountForInput } from '$lib/utils/format-currency';
+	import { amountForInput, formatCurrency } from '$lib/utils/format-currency';
 
 	type Toast = {
 		id: number;
-		kind: 'success' | 'error';
 		message: string;
+		expense?: Expense;
+		location?: 'filtered' | 'outside-window';
 	};
-	type View = 'dashboard' | 'add' | 'history' | 'account';
+	type View = 'dashboard' | 'history' | 'account';
 	const history = new ExpenseHistoryState();
 
 	let session = $derived(sessionStore.current);
@@ -30,7 +33,25 @@
 	let signOutError = $state('');
 	let error = $state('');
 	let editing = $state<Expense | null>(null);
+	let sheet = $state<ExpenseSheet>();
+	let entry = $state<ExpenseDraft | null>(null);
+	let dashboard = $state<Dashboard>();
+	let dashboardData = $state.raw<DashboardData | null>(null);
+	let drill = $state.raw<{ title: string; scroll: number; trigger: HTMLButtonElement } | null>(null);
+	const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' });
+	let hint = $derived(dashboardData?.currencies.find((item) => item.currency === entry?.currency));
+	let quickCategoryIds = $derived(hint?.categories.slice(0, 4).map((category) => category.categoryId));
+	let fractionDigits = $derived(editing?.fractionDigits ?? hint?.fractionDigits ??
+		dashboardData?.recentExpenses.find((expense) => expense.currency === entry?.currency)?.fractionDigits);
+	let saveUnknown = $state(false);
+	let entryStatus = $state('');
+	let suspended = $state.raw<{ draft: ExpenseDraft; editing: Expense | null } | null>(null);
+	let addTrigger = $state<HTMLButtonElement>();
+	let editOffset: number | undefined;
+	let confirmingDelete = $state<Expense | null>(null);
+	let deleteTrigger = $state<HTMLButtonElement>();
 	let view = $state<View>('dashboard');
+	let focusVersion = 0;
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
 	let accountFromHistory = false;
@@ -52,21 +73,28 @@
 		void loadSession();
 	});
 
+	function showView(next: View) {
+		focusVersion++;
+		view = next;
+		accountDirty = false;
+		if (next !== 'account') accountFromHistory = false;
+	}
+
 	function resetSession() {
 		history.release();
-		accountFromHistory = false;
-		view = 'dashboard';
-		editing = null;
-		formDirty = false;
-		accountDirty = false;
+		closeEntry();
+		confirmingDelete = null;
+		drill = null;
+		dashboardData = null;
+		suspended = null;
+		toast = null;
 		loadError = '';
 		signOutError = '';
-		error = '';
 		currencyError = '';
 		passwordError = '';
 		authNotice = '';
-		toast = null;
 		profileMenuOpen = false;
+		showView('dashboard');
 	}
 
 	async function loadSession() {
@@ -104,67 +132,87 @@
 		}
 	}
 
-	async function addExpense(draft: ExpenseDraft) {
-		if (submitting) return false;
+	function refreshLedger() {
+		dashboardData = null;
+		const overview = dashboard?.load();
+		const results = history.refresh();
+		return view === 'dashboard' ? overview : results;
+	}
+
+	async function saveEntry(another: boolean) {
+		if (!entry || busy) return false;
 		error = '';
 		submitting = true;
+		const original = editing;
 		try {
-			await ledger.add(draft);
+			const saved = original ? await ledger.update(original.id, entry) : await ledger.add(entry);
+			const message = `Saved “${saved.title}” · ${formatCurrency(saved)}`;
 			formDirty = false;
+			saveUnknown = false;
+			if (another) {
+				entryStatus = message;
+				void refreshLedger();
+			} else {
+				const offset = editOffset;
+				closeEntry();
+				const inHistory = view === 'history';
+				if (original && inHistory) history.draft.query = history.filters.query;
+				const location = inHistory && !history.matchesScope(saved) ? 'filtered' : undefined;
+				const toastId = showToast(message, saved, location);
+				const refresh = refreshLedger();
+				if (original) void restoreExpenseFocus(refresh, saved.id, offset);
+				else addTrigger?.focus({ preventScroll: true });
+				if (inHistory && !location) void refresh?.then((current) => {
+					if (current?.() && !history.failed && toast?.id === toastId &&
+						!history.expenses.some(({ id }) => id === saved.id)) {
+						toast = { ...toast, location: 'outside-window' };
+					}
+				});
+			}
 			return true;
 		} catch (cause) {
-			error = cause instanceof MutationUnconfirmedError
-				? 'Save status unknown. Saving again can create a duplicate, even if History does not show the expense.'
-				: expenseError(cause, 'Could not save the expense. Please try again.');
+			if (isBadRequest(cause)) error = cause.detail || 'Check the amount and other expense details.';
+			else if (cause instanceof MutationUnconfirmedError) saveUnknown = true;
+			else error = 'Could not save the expense. Please try again.';
 			return false;
 		} finally {
 			submitting = false;
 		}
 	}
 
-	async function updateExpense(draft: ExpenseDraft) {
-		if (!editing || submitting) return false;
-		error = '';
-		submitting = true;
-		try {
-			await ledger.update(editing.id, draft);
-			formDirty = false;
-			return true;
-		} catch (cause) {
-			error = expenseError(cause, 'Could not update the expense. Please try again.');
-			return false;
-		} finally {
-			submitting = false;
-		}
+	function beginDelete() {
+		if (!editing) return;
+		if (formDirty && !window.confirm('Discard the changes to this expense?')) return;
+		confirmingDelete = editing;
 	}
 
-	async function deleteExpense(expense: Expense) {
-		try {
-			await ledger.remove(expense.id);
-			showToast('success', 'Expense deleted.');
-			return true;
-		} catch {
-			showToast('error', 'Could not delete the expense. Please try again.');
-			return false;
+	function finishDelete(result?: 'deleted' | 'absent') {
+		confirmingDelete = null;
+		closeEntry();
+		if (result) showToast(result === 'deleted' ? 'Expense deleted.' : 'Expense is not in your ledger.');
+		void restoreExpenseFocus(refreshLedger());
+	}
+
+	function cancelDelete(unconfirmed: boolean) {
+		if (unconfirmed) {
+			finishDelete();
+			return;
 		}
+		confirmingDelete = null;
+		deleteTrigger?.focus();
 	}
 
 	function isBadRequest(cause: unknown): cause is HttpError & { status: 400 } {
 		return cause instanceof HttpError && cause.status === 400;
 	}
 
-	function expenseError(cause: unknown, fallback: string) {
-		return isBadRequest(cause)
-			? `${cause.detail ? `${cause.detail}. ` : ''}Enter a title, positive amount, category, and date.`
-			: fallback;
-	}
-
-	function showToast(kind: Toast['kind'], message: string) {
+	function showToast(message: string, expense?: Expense, location?: Toast['location']) {
 		const id = ++toastSequence;
-		toast = { id, kind, message };
+		toast = { id, message, expense, location };
 		window.setTimeout(() => {
 			if (toast?.id === id) toast = null;
-		}, 5000);
+		}, 6000);
+		return id;
 	}
 
 	async function signOut() {
@@ -183,58 +231,137 @@
 
 	function enterHistory() {
 		if (!ready || !canLeaveForm()) return false;
-		editing = null;
-		formDirty = false;
-		accountDirty = false;
-		view = 'history';
+		toast = null;
+		showView('history');
 		return true;
 	}
 
 	function viewHistory() {
-		if (enterHistory()) void history.open();
+		if (!enterHistory()) return;
+		drill = null;
+		void history.open();
+		window.scrollTo(0, 0);
 	}
 
-	function viewCategoryHistory(categoryId: number, month: string, currency: string) {
-		if (enterHistory()) void history.drillDown(categoryId, month, currency);
+	function viewCategoryHistory(categoryId: number, month: string, currency: string, trigger: HTMLButtonElement) {
+		const scroll = window.scrollY;
+		if (!enterHistory()) return;
+		const name = categories.find((category) => category.id === categoryId)?.name ?? 'History';
+		drill = { title: `${name} · ${monthName.format(new Date(`${month}-01T00:00:00Z`))}`, scroll, trigger };
+		void history.drillDown(categoryId, month, currency);
+		void tick().then(() => document.getElementById('history-title')?.focus());
 	}
 
-	function editExpense(expense: Expense) {
-		history.leave();
+	async function returnToOverview() {
+		const previous = drill;
+		viewDashboard();
+		const version = focusVersion;
+		await tick();
+		if (!previous || version !== focusVersion || entry || view !== 'dashboard') return;
+		if (isFocusTarget(previous.trigger)) {
+			previous.trigger.focus({ preventScroll: true });
+			window.scrollTo(0, previous.scroll);
+		} else document.getElementById('dashboard-title')?.focus();
+	}
+
+	function editExpense(expense: Expense, trigger?: HTMLElement) {
+		if (suspended) {
+			returnToDraft();
+			return;
+		}
+		toast = null;
 		editing = expense;
-		error = '';
-		view = 'add';
+		editOffset = trigger?.getBoundingClientRect().top;
+		openEntry({ title: expense.title, amount: amountForInput(expense), categoryId: expense.categoryId,
+			date: expense.date, note: expense.note ?? '', currency: expense.currency }, trigger);
 	}
 
-	function returnToHistory() {
+	function isFocusTarget(node: HTMLElement | null): node is HTMLElement {
+		return !!node?.isConnected && node.checkVisibility({ visibilityProperty: true }) &&
+			!node.closest('[inert]') && !node.matches(':disabled');
+	}
+
+	async function restoreExpenseFocus(
+		refresh: ReturnType<typeof refreshLedger>, expenseId?: number, offset?: number
+	) {
+		const origin = view;
+		const version = focusVersion;
+		const current = await refresh;
+		await tick();
+		if (!current?.() || version !== focusVersion || view !== origin || entry || document.querySelector('dialog[open]')) return;
+		const inHistory = origin === 'history';
+		const heading = document.getElementById(inHistory ? 'history-title' : 'dashboard-title');
+		const list = heading?.closest(inHistory ? '.history' : '.dashboard');
+		const row = expenseId === undefined ? null : list?.querySelector<HTMLButtonElement>(`[data-expense-id="${expenseId}"]`) ?? null;
+		if (isFocusTarget(row)) {
+			row.focus({ preventScroll: true });
+			if (offset !== undefined) window.scrollBy(0, row.getBoundingClientRect().top - offset);
+			else row.scrollIntoView({ block: 'nearest' });
+		} else if (isFocusTarget(heading)) heading.focus();
+	}
+
+	function closeEntry() {
+		sheet?.close();
+		entry = null;
 		editing = null;
 		error = '';
 		formDirty = false;
-		void history.resume();
-		view = 'history';
+		saveUnknown = false;
+		entryStatus = '';
 	}
 
-	function startAddExpense() {
-		if (view === 'add' || !ready || !canLeaveForm()) return;
-		if (view === 'history') history.leave();
-		editing = null;
+	function checkHistory() {
+		if (!entry || submitting) return;
+		suspended = { draft: { ...entry }, editing };
+		closeEntry();
+		viewHistory();
+		void tick().then(() => document.getElementById('return-to-draft')?.focus());
+	}
+
+	function returnToDraft(trigger?: HTMLElement) {
+		if (!suspended || !canLeaveForm()) return;
+		const draft = suspended;
+		suspended = null;
+		editing = draft.editing;
+		openEntry(draft.draft, trigger ?? addTrigger);
+		formDirty = true;
+		saveUnknown = true;
+	}
+
+	function requestEntryClose() {
+		if (submitting || (formDirty && !window.confirm('Discard the changes to this expense?'))) return;
+		closeEntry();
+	}
+
+	function openEntry(draft: ExpenseDraft, trigger?: HTMLElement) {
+		focusVersion++;
 		error = '';
 		formDirty = false;
-		accountDirty = false;
-		view = 'add';
+		flushSync(() => { entry = draft; });
+		sheet?.open(trigger);
+	}
+
+	function startAddExpense(trigger?: HTMLElement) {
+		if (entry || !session || !ready || !canLeaveForm()) return;
+		if (suspended) {
+			returnToDraft(trigger);
+			return;
+		}
+		toast = null;
+		editing = null;
+		openEntry({ title: '', amount: '', categoryId: null, date: today(), note: '', currency: session.defaultCurrency }, trigger);
 	}
 
 	function viewDashboard() {
 		if (!ready || !canLeaveForm()) return;
-		if (view === 'history') history.leave();
-		editing = null;
-		formDirty = false;
-		accountDirty = false;
-		view = 'dashboard';
+		drill = null;
+		toast = null;
+		if (view === 'history' || accountFromHistory) history.leave();
+		showView('dashboard');
 	}
 
 	function canLeaveForm() {
 		if (busy) return false;
-		if (view === 'add') return !formDirty || window.confirm('Discard the changes to this expense?');
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
 	}
@@ -242,19 +369,15 @@
 	function openAccountSettings() {
 		if (view === 'account' || !ready || !canLeaveForm()) return;
 		accountFromHistory = view === 'history';
-		editing = null;
-		error = '';
-		formDirty = false;
-		accountDirty = false;
+		toast = null;
 		currencyError = '';
 		passwordError = '';
-		view = 'account';
+		showView('account');
 	}
 
 	function closeAccountSettings() {
 		if (!canLeaveForm()) return;
-		accountDirty = false;
-		view = accountFromHistory ? 'history' : 'dashboard';
+		showView(accountFromHistory ? 'history' : 'dashboard');
 		void tick().then(() => profileTrigger?.focus());
 	}
 
@@ -367,14 +490,14 @@
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}><span aria-hidden="true">E</span>ExpTrack</a>
 		{#if session}
 			<nav class="bottom-nav" aria-label="Main navigation">
-				<button class:active={view === 'dashboard'} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || busy}>
+				<button class:active={view === 'dashboard'} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || savingCurrency || savingPassword}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="4" /></svg>
 					Overview
 				</button>
-				<button class="nav-add" class:active={view === 'add'} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={!ready || busy}>
+				<button class="nav-add" bind:this={addTrigger} disabled={!ready || savingCurrency || savingPassword} onclick={(event) => startAddExpense(event.currentTarget)}>
 					<span aria-hidden="true">+</span> Add expense
 				</button>
-				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || busy}>
+				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || savingCurrency || savingPassword}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></svg>
 					History
 				</button>
@@ -405,18 +528,54 @@
 	{:else if !session}
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
 	{:else}
-		{#if view === 'dashboard'}
-			<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />
-		{:else if view === 'add'}
-			<section class="ledger" aria-labelledby="add-expense-title">
-				<div class="heading"><div><p class="eyebrow">{editing ? 'Correction' : 'Your ledger'}</p><h1 id="add-expense-title">{editing ? 'Edit expense' : 'Add an expense'}</h1></div><p>{editing?.currency ?? session.defaultCurrency}</p></div>
-				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
-			</section>
-		{:else if view === 'account'}
-			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
-		{:else}
-			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
+		{#if view === 'dashboard' || drill}
+			<div hidden={view !== 'dashboard'}>
+				<Dashboard bind:this={dashboard} onAddExpense={startAddExpense} onEditExpense={editExpense}
+					onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} onLoaded={(data) => dashboardData = data} />
+			</div>
 		{/if}
-		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
+		{#if view === 'account'}
+			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
+		{:else if view === 'history'}
+			<ExpenseHistory {history} title={drill?.title} onBack={drill ? returnToOverview : undefined} onEdit={editExpense} />
+		{/if}
+		<ExpenseSheet bind:this={sheet} title={editing ? 'Edit expense' : 'New expense'} busy={submitting} onRequestClose={requestEntryClose}>
+			{#if entry}
+				<DaybookEntry formId="expense-entry" {categories} bind:draft={() => entry!, (draft) => entry = draft}
+					editing={!!editing} {fractionDigits} {quickCategoryIds} busy={submitting}
+					amountError={error} status={entryStatus} onDirty={() => { formDirty = true; error = ''; }} onSave={saveEntry}>
+					{#snippet recovery()}
+						{#if saveUnknown}
+							<div>
+								<p class="error" role="alert">{editing
+									? 'Save status unknown. You can save these changes again.'
+									: 'Save status unknown. Saving again can create a duplicate, even if History does not show the expense.'}</p>
+								<button class="quiet" type="button" onclick={checkHistory}>View History (draft kept)</button>
+							</div>
+						{/if}
+					{/snippet}
+				</DaybookEntry>
+			{/if}
+			{#snippet footer()}
+				{#if editing}<button class="danger" type="button" bind:this={deleteTrigger} onclick={beginDelete} disabled={submitting}>Delete expense…</button>{/if}
+				<button class="primary" type="submit" form="expense-entry" disabled={submitting}>{submitting ? 'Saving…' : editing ? 'Save changes' : 'Save expense'}</button>
+				{#if !editing}<button class="quiet" type="submit" form="expense-entry" value="another" disabled={submitting}>Save + another</button>{/if}
+			{/snippet}
+		</ExpenseSheet>
+		{#if confirmingDelete}
+			<ExpenseDeleteDialog expense={confirmingDelete} onCancel={cancelDelete} onDone={finishDelete} />
+		{/if}
+		{#if suspended}<div class="toast"><button id="return-to-draft" class="quiet" onclick={() => returnToDraft()}>Return to draft</button></div>{/if}
+		{#if toast}
+			<div class="toast">
+				<span role="status">{toast.message}</span>
+				{#if toast.expense}<button class="quiet" onclick={() => toast?.expense && editExpense(toast.expense, addTrigger)}>Edit</button>{/if}
+				{#if toast.location === 'filtered'}
+					<p>It doesn't match these filters. <button class="quiet" onclick={() => { toast = null; void history.clear(); }}>Clear filters</button></p>
+				{:else if toast.location === 'outside-window'}
+					<p>It may be outside the loaded results.</p>
+				{/if}
+			</div>
+		{/if}
 	{/if}
 </main>

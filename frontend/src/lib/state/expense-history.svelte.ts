@@ -3,17 +3,32 @@ import { ledger } from './ledger.svelte';
 
 const emptyFilters: ExpenseHistoryFilters = { query: '', categoryId: null, currency: '', from: '', to: '' };
 
+function monthRange(month: string) {
+	const [year, monthNumber] = month.split('-').map(Number);
+	const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+	return { from: `${month}-01`, to: `${month}-${lastDay}` };
+}
+
 export class ExpenseHistoryState {
-	draft = $state<ExpenseHistoryFilters>({ ...emptyFilters });
+	draft = $state({ query: '' });
 	expenses = $state.raw<Expense[]>([]);
 	loading = $state(false);
+	refreshing = $state(false);
 	failed = $state(false);
 	#applied = $state.raw<ExpenseHistoryFilters>(emptyFilters);
 	#cursor = $state<string | null>(null);
 	#request = 0;
+	#pages = 0;
 
-	get appliedCurrency() {
-		return this.#applied.currency;
+	get filters(): Readonly<ExpenseHistoryFilters> {
+		return this.#applied;
+	}
+
+	matchesScope(expense: Expense) {
+		const { categoryId, currency, from, to } = this.#applied;
+		return (categoryId === null || categoryId === expense.categoryId) &&
+			(!currency || currency === expense.currency) &&
+			(!from || from <= expense.date) && (!to || to >= expense.date);
 	}
 
 	get hasFilters() {
@@ -26,46 +41,69 @@ export class ExpenseHistoryState {
 	}
 
 	open() {
-		this.#applied = emptyFilters;
-		return this.resume();
+		return this.#open(emptyFilters);
 	}
 
 	drillDown(categoryId: number, month: string, currency: string) {
-		const [year, monthNumber] = month.split('-').map(Number);
-		const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-		this.#applied = { ...emptyFilters, categoryId, currency, from: `${month}-01`, to: `${month}-${lastDay}` };
-		return this.resume();
+		return this.#open({ ...emptyFilters, categoryId, currency, ...monthRange(month) });
 	}
 
-	resume() {
-		this.leave();
-		this.draft = { ...this.#applied };
+	#open(filters: ExpenseHistoryFilters) {
+		this.#applied = filters;
+		this.draft.query = filters.query;
 		return this.reload();
+	}
+
+	#clearResults() {
+		this.#cursor = null;
+		this.#pages = 0;
+		this.expenses = [];
 	}
 
 	leave() {
 		this.#request++;
-		this.#cursor = null;
-		this.expenses = [];
+		this.#clearResults();
 		this.loading = false;
+		this.refreshing = false;
 		this.failed = false;
 	}
 
 	release() {
 		this.leave();
 		this.#applied = emptyFilters;
-		this.draft = { ...emptyFilters };
+		this.draft.query = '';
 	}
 
 	apply() {
-		this.draft.currency = this.draft.currency.trim().toUpperCase();
-		this.#applied = { ...this.draft, query: this.draft.query.trim() };
-		return this.reload();
+		this.draft.query = this.draft.query.trim();
+		return this.#apply({ query: this.draft.query });
+	}
+
+	setCategory(categoryId: number | null) {
+		return this.#apply({ categoryId });
+	}
+
+	setCurrency(currency: string) {
+		return this.#apply({ currency: currency.trim().toUpperCase() });
+	}
+
+	setMonth(offset: 0 | -1, now = new Date()) {
+		const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+		return this.#apply(monthRange(month.toISOString().slice(0, 7)));
+	}
+
+	setDates(from: string, to: string) {
+		if ((from || to) && (!from || !to || from > to)) return;
+		return this.#apply({ from, to });
 	}
 
 	clear() {
-		this.#applied = emptyFilters;
-		this.draft = { ...emptyFilters };
+		this.draft.query = '';
+		return this.#apply(emptyFilters);
+	}
+
+	#apply(changes: Partial<ExpenseHistoryFilters>) {
+		this.#applied = { ...this.#applied, ...changes };
 		return this.reload();
 	}
 
@@ -73,27 +111,49 @@ export class ExpenseHistoryState {
 		return this.#load(null);
 	}
 
+	async refresh() {
+		if (this.#pages || this.loading) return this.#load(null, true);
+	}
+
 	async loadMore() {
 		if (this.canLoadMore) await this.#load(this.#cursor);
 	}
 
-	async #load(cursor: string | null) {
+	async #load(cursor: string | null, refresh = false) {
 		const request = ++this.#request;
+		const current = () => request === this.#request;
+		const filters = this.#applied;
+		const append = cursor !== null;
+		const limit = refresh ? Math.max(1, this.#pages) : 1;
+		let pages = 0;
+		let items: Expense[] = [];
 		this.loading = true;
+		this.refreshing = refresh;
 		this.failed = false;
-		if (cursor === null) {
-			this.#cursor = null;
-			this.expenses = [];
-		}
+		if (!append && !refresh) this.#clearResults();
+
 		try {
-			const page = await ledger.history(this.#applied, cursor);
-			if (request !== this.#request) return;
-			this.expenses = cursor === null ? page.items : [...this.expenses, ...page.items];
-			this.#cursor = page.nextCursor;
+			do {
+				const page = await ledger.history(filters, cursor);
+				if (!current()) return;
+				if (pages === 0) items = page.items;
+				else items.push(...page.items);
+				pages++;
+				cursor = page.nextCursor;
+			} while (cursor !== null && pages < limit);
+			this.expenses = append ? [...this.expenses, ...items] : items;
+			this.#cursor = cursor;
+			this.#pages = append ? this.#pages + 1 : pages;
 		} catch {
-			if (request === this.#request) this.failed = true;
+			if (!current()) return;
+			if (refresh) this.#clearResults();
+			this.failed = true;
 		} finally {
-			if (request === this.#request) this.loading = false;
+			if (current()) {
+				this.loading = false;
+				this.refreshing = false;
+			}
 		}
+		return current;
 	}
 }
