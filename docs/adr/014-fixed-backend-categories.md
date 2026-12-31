@@ -17,6 +17,6 @@ The category endpoint returns this list from application code. Registration crea
 ## Consequences
 
 - The category table and its per-user seed records are removed.
-- An expense will store its selected category value directly and validate new values against this taxonomy.
+- An expense stores its selected category ID. The API validates it against the fixed list.
 - `Other` covers purchases outside the current list.
 - Removing or renaming a category after expenses exist is not supported, so historical values remain meaningful.

@@ -24,6 +24,8 @@ Point `EXPTRACK_GO_DATABASE_URL` at a dedicated PostgreSQL database. Use `sslmod
 
 Cookies are Secure by default. Set `EXPTRACK_SESSION_COOKIE_SECURE=false` only for local HTTP testing.
 
+Run one app process per deployment. Sessions are stored in that process. They end after 30 minutes without activity or when the process restarts.
+
 For HTTPS access, use a reverse proxy. To apply sign-in and registration limits per client, set `EXPTRACK_TRUSTED_PROXY_CIDRS` to the proxy's source addresses as seen by Go. Use comma-separated CIDRs, for example `192.0.2.10/32,2001:db8::10/128`.
 
 The directly connected proxy must replace `X-Real-IP` with one verified client IP address. Do not let other clients connect from a trusted address. Without this setting, Go ignores forwarded addresses and uses the connection IP.
