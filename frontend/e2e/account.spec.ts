@@ -122,7 +122,7 @@ test('warns before discarding account changes when navigating', async ({ page })
 		await dialog.accept();
 	});
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Overview' }).click();
-	await expect(page.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Add your first expense to see where it goes.' })).toBeVisible();
 });
 
 test('warns before signing out with unsaved account changes', async ({ page }) => {

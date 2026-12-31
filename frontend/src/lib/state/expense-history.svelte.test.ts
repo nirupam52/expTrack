@@ -95,17 +95,16 @@ test('refreshes the applied results even if an old append is in flight', async (
 	expect(history.canLoadMore).toBe(false);
 });
 
-test('applies the inclusive leap month and starts fresh after an edit or a normal entry', async () => {
+test('drills into the inclusive leap month and starts unfiltered on normal entry', async () => {
 	const calls = stubFetch(() => jsonResponse({ items: [market], nextCursor: 'older-page' }));
 	const history = new ExpenseHistoryState();
 	await history.drillDown(1, '2024-02', 'USD');
 	expect(calls.at(-1)?.url).toBe('/api/expenses?categoryId=1&currency=USD&from=2024-02-01&to=2024-02-29');
 
 	history.draft.query = ' Market ';
-	history.draft.currency = ' eur ';
 	await history.apply();
+	await history.setCurrency(' eur ');
 	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market&categoryId=1&currency=EUR&from=2024-02-01&to=2024-02-29');
-	expect(history.draft.currency).toBe('EUR');
 
 	history.draft.query = 'unapplied';
 	history.leave();
@@ -116,7 +115,49 @@ test('applies the inclusive leap month and starts fresh after an edit or a norma
 	await history.open();
 	expect(calls.at(-1)?.url).toBe('/api/expenses');
 	expect(history.draft.query).toBe('');
-	expect(history.appliedCurrency).toBe('');
+	expect(history.filters.currency).toBe('');
+});
+
+test('chip changes preserve the applied search without submitting the draft', async () => {
+	const calls = stubFetch(() => jsonResponse({ items: [], nextCursor: null }));
+	const history = new ExpenseHistoryState();
+	history.draft.query = ' Market ';
+	await history.apply();
+
+	history.draft.query = 'Train';
+	await history.setCategory(2);
+	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market&categoryId=2');
+	await history.setCurrency(' eur ');
+	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market&categoryId=2&currency=EUR');
+
+	await history.apply();
+	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Train&categoryId=2&currency=EUR');
+	await history.setCategory(null);
+	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Train&currency=EUR');
+
+	await history.clear();
+	expect(calls.at(-1)?.url).toBe('/api/expenses');
+	expect(history.draft.query).toBe('');
+});
+
+test('uses inclusive UTC month bounds across the year boundary and validates custom ranges', async () => {
+	const calls = stubFetch(() => jsonResponse({ items: [], nextCursor: null }));
+	const history = new ExpenseHistoryState();
+	const now = new Date('2027-01-01T00:30:00Z');
+
+	await history.setMonth(0, now);
+	expect(calls.at(-1)?.url).toBe('/api/expenses?from=2027-01-01&to=2027-01-31');
+	await history.setMonth(-1, now);
+	expect(calls.at(-1)?.url).toBe('/api/expenses?from=2026-12-01&to=2026-12-31');
+
+	await history.setDates('2027-01-17', '2027-01-01');
+	await history.setDates('2027-01-01', '');
+	expect(calls).toHaveLength(2);
+
+	await history.setDates('2027-01-17', '2027-01-17');
+	expect(calls.at(-1)?.url).toBe('/api/expenses?from=2027-01-17&to=2027-01-17');
+	await history.setDates('', '');
+	expect(calls.at(-1)?.url).toBe('/api/expenses');
 });
 
 test('a released session cannot populate the next session with late rows or filters', async () => {
@@ -128,8 +169,8 @@ test('a released session cannot populate the next session with late rows or filt
 	const pending = history.drillDown(1, '2026-08', 'USD');
 	history.release();
 
-	expect(history.draft.currency).toBe('');
-	expect(history.appliedCurrency).toBe('');
+	expect(history.filters.categoryId).toBeNull();
+	expect(history.filters.currency).toBe('');
 	expect(history.expenses).toEqual([]);
 	await history.open();
 	previous.resolve(jsonResponse({ items: [market], nextCursor: 'old-page' }));
