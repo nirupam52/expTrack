@@ -10,7 +10,7 @@ Users need to find personal expenses without the complexity of a reporting syste
 
 ## Decision
 
-The expense list supports text search over title and note, plus date-range and category filters. All results are limited to the authenticated user's expenses.
+The expense list supports text search over title and note. It also supports date-range, category, and recorded-currency filters. All results are limited to the authenticated user's expenses.
 
 ## Consequences
 
