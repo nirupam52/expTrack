@@ -23,8 +23,8 @@
 		onDirty: (dirty: boolean) => void;
 		onSaveCurrency: (currency: string) => Promise<boolean>;
 		onChangePassword: (passwords: AccountPasswords) => Promise<boolean>;
-		onBack?: () => void;
-		onSignOut?: () => void | Promise<void>;
+		onBack: () => void;
+		onSignOut: () => void | Promise<void>;
 	} = $props();
 
 	let currencyInput = $state('');
@@ -107,9 +107,7 @@
 </script>
 
 <section class="account-settings" aria-labelledby="account-title">
-	{#if onBack}
-		<button class="back" type="button" onclick={onBack}><span aria-hidden="true">‹</span> Back</button>
-	{/if}
+	<button class="back" type="button" onclick={onBack}><span aria-hidden="true">‹</span> Back</button>
 	<h1 id="account-title">Account</h1>
 	<dl class="facts">
 		<div><dt>Email</dt><dd>{account.email}</dd></div>
@@ -159,9 +157,7 @@
 		{/if}
 	</section>
 
-	{#if onSignOut}
-		<button class="sign-out" type="button" onclick={onSignOut} disabled={savingCurrency || savingPassword}>Sign out</button>
-	{/if}
+	<button class="sign-out" type="button" onclick={onSignOut} disabled={savingCurrency || savingPassword}>Sign out</button>
 </section>
 
 <style>

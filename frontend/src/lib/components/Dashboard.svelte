@@ -12,7 +12,7 @@
 	let { onAddExpense, onEditExpense, onViewHistory, onViewCategory, onLoaded }: {
 		onAddExpense: (trigger: HTMLButtonElement) => void;
 		onLoaded: (dashboard: Dashboard) => void;
-		onEditExpense?: (expense: Expense, trigger: HTMLButtonElement) => void;
+		onEditExpense: (expense: Expense, trigger: HTMLButtonElement) => void;
 		onViewHistory: () => void;
 		onViewCategory: (categoryId: number, month: string, currency: string, trigger: HTMLButtonElement) => void;
 	} = $props();
