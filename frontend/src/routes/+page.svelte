@@ -33,6 +33,7 @@
 	let view = $state<View>('dashboard');
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
+	let accountFromHistory = false;
 	let savingCurrency = $state(false);
 	let savingPassword = $state(false);
 	let signingOut = $state(false);
@@ -53,6 +54,7 @@
 
 	function resetSession() {
 		history.release();
+		accountFromHistory = false;
 		view = 'dashboard';
 		editing = null;
 		formDirty = false;
@@ -239,7 +241,7 @@
 
 	function openAccountSettings() {
 		if (view === 'account' || !ready || !canLeaveForm()) return;
-		if (view === 'history') history.leave();
+		accountFromHistory = view === 'history';
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -247,6 +249,13 @@
 		currencyError = '';
 		passwordError = '';
 		view = 'account';
+	}
+
+	function closeAccountSettings() {
+		if (!canLeaveForm()) return;
+		accountDirty = false;
+		view = accountFromHistory ? 'history' : 'dashboard';
+		void tick().then(() => profileTrigger?.focus());
 	}
 
 	async function saveDefaultCurrency(currency: string) {
@@ -354,13 +363,25 @@
 <svelte:head><title>ExpTrack</title><meta name="description" content="A private place to record everyday spending." /></svelte:head>
 
 <main class="app" inert={signingOut}>
-	<header>
-		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}>ExpTrack</a>
+	<header class="shell-header">
+		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}><span aria-hidden="true">E</span>ExpTrack</a>
 		{#if session}
-			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || busy}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={!ready || busy}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || busy}>History</button></nav>
+			<nav class="bottom-nav" aria-label="Main navigation">
+				<button class:active={view === 'dashboard'} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || busy}>
+					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="4" /></svg>
+					Overview
+				</button>
+				<button class="nav-add" class:active={view === 'add'} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={!ready || busy}>
+					<span aria-hidden="true">+</span> Add expense
+				</button>
+				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || busy}>
+					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></svg>
+					History
+				</button>
+			</nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
-					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={loading || busy}>Profile</button>
+					<button class="profile-trigger" bind:this={profileTrigger} aria-label="Profile" aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={loading || busy}>{Array.from(session.email)[0]?.toUpperCase()}</button>
 					{#if profileMenuOpen}
 						<div class="profile-menu" role="menu" tabindex="-1" aria-label="Profile" onkeydown={profileMenuKeydown}>
 							{#if ready}<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>{/if}
@@ -392,7 +413,7 @@
 				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
 			</section>
 		{:else if view === 'account'}
-			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} />
+			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} onBack={closeAccountSettings} onSignOut={signOut} />
 		{:else}
 			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}

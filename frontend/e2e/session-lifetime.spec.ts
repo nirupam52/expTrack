@@ -80,6 +80,7 @@ test('blocks password changes and logout during a currency save', async ({ page 
 	const profile = page.getByRole('button', { name: 'Profile' });
 	await profile.click();
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();
+	await page.getByRole('button', { name: 'Change password' }).click();
 	await page.getByLabel('Current password').fill('old-password-1234');
 	await page.getByLabel('New password', { exact: true }).fill('fresh-password-5678');
 	await page.getByLabel('Confirm new password').fill('fresh-password-5678');
@@ -92,6 +93,7 @@ test('blocks password changes and logout during a currency save', async ({ page 
 		]);
 		await expect(password).toBeDisabled();
 		await expect(profile).toBeDisabled();
+		await expect(page.getByRole('button', { name: 'Sign out' })).toBeDisabled();
 		expect(passwordChanges).toBe(0);
 		expect(logouts).toBe(0);
 	} finally {

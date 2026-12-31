@@ -38,7 +38,7 @@ test('opens the profile menu by keyboard and navigates to account settings', asy
 	await page.keyboard.press('Enter');
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();
 	await expect(menu).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
 	await expect(page.getByText('test@example.com')).toBeVisible();
 	await expect(page.getByText('January 15, 2026')).toBeVisible();
 });
@@ -81,6 +81,8 @@ test('changes the password and returns to the sign-in form', async ({ page }) =>
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();
 
 	await page.getByRole('button', { name: 'Change password' }).click();
+	await expect(page.getByLabel('Current password')).toBeFocused();
+	await page.getByRole('button', { name: 'Change password' }).click();
 	await expect(page.getByRole('alert')).toHaveText('Enter your current password.');
 
 	await page.getByLabel('Current password').fill('old-password-1234');
@@ -112,14 +114,14 @@ test('warns before discarding account changes when navigating', async ({ page })
 	await page.getByRole('textbox', { name: 'Currency' }).fill('EUR');
 
 	page.once('dialog', (dialog) => dialog.dismiss());
-	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard' }).click();
-	await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible();
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Overview' }).click();
+	await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
 
 	page.once('dialog', async (dialog) => {
 		expect(dialog.message()).toContain('Discard the changes to your account settings?');
 		await dialog.accept();
 	});
-	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Dashboard' }).click();
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Overview' }).click();
 	await expect(page.getByRole('heading', { name: 'Start adding expenses to see insights here.' })).toBeVisible();
 });
 
@@ -131,9 +133,8 @@ test('warns before signing out with unsaved account changes', async ({ page }) =
 	await page.getByRole('menuitem', { name: 'Account settings' }).click();
 	await page.getByRole('textbox', { name: 'Currency' }).fill('EUR');
 
-	await page.getByRole('button', { name: 'Profile' }).click();
 	page.once('dialog', (dialog) => dialog.dismiss());
-	await page.getByRole('menuitem', { name: 'Sign out' }).click();
-	await expect(page.getByRole('heading', { name: 'Account settings' })).toBeVisible();
+	await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
 	await expect(page.getByRole('menu', { name: 'Profile' })).toHaveCount(0);
 });

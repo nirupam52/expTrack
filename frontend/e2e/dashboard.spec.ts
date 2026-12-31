@@ -36,6 +36,11 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 
 	const navigation = page.getByRole('navigation', { name: 'Main navigation' });
 	await expect(navigation).toHaveCSS('position', 'fixed');
+	const add = navigation.getByRole('button', { name: 'Add expense', exact: true });
+	await expect(add).toContainText('Add expense');
+	const addBox = await add.boundingBox();
+	expect(addBox!.width).toBeGreaterThanOrEqual(44);
+	expect(addBox!.height).toBeGreaterThanOrEqual(44);
 	const expense = page.locator('.recent-expenses li');
 	await expect(expense).toBeVisible();
 	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -54,6 +59,7 @@ test('uses a fixed mobile dock and a wide desktop header navigation', async ({ p
 });
 
 test('uses dark native controls and full-size text actions', async ({ page }) => {
+	await page.emulateMedia({ colorScheme: 'dark' });
 	await mockLedger(page);
 	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
 	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } }));
@@ -63,7 +69,7 @@ test('uses dark native controls and full-size text actions', async ({ page }) =>
 	await expect(page.getByRole('heading', { name: 'Expense history' })).toBeVisible();
 	await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
-	expect(await page.locator('html').evaluate((element) => getComputedStyle(element).colorScheme)).toBe('dark');
+	await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(16, 25, 22)');
 	const sizes = await page.locator('button, input, select').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect()));
 	expect(sizes.every((box) => box.width >= 44 && box.height >= 44)).toBe(true);
 });
@@ -345,6 +351,7 @@ for (const exit of ['sign out', 'change password']) {
 			await page.route('**/api/account/password', (route) => route.fulfill({ status: 204 }));
 			await profile.click();
 			await page.getByRole('menuitem', { name: 'Account settings' }).click();
+			await page.getByRole('button', { name: 'Change password' }).click();
 			await page.getByLabel('Current password').fill('old-password-1234');
 			await page.getByLabel('New password', { exact: true }).fill('fresh-password-5678');
 			await page.getByLabel('Confirm new password').fill('fresh-password-5678');
@@ -447,6 +454,34 @@ test('warns of duplicates only when an attempted create is unconfirmed', async (
 	await expect(error).toContainText('Saving again can create a duplicate');
 	await expect(page.getByLabel('What was it?')).toHaveValue('Coffee');
 	expect(posts).toBe(2);
+});
+
+test('Account Back keeps History pages and unapplied search', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	const market = dashboard.recentExpenses[0];
+	const older = { ...market, id: 2, title: 'Older market' };
+	const reads: Array<string | null> = [];
+	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+		const cursor = new URL(route.request().url()).searchParams.get('cursor');
+		reads.push(cursor);
+		return route.fulfill({ json: { items: cursor ? [older] : [market], nextCursor: cursor ? null : 'older' } });
+	});
+
+	await page.goto('/');
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: 'Load more' }).click();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	const search = page.getByLabel('Search title or note');
+	await search.fill('unapplied draft');
+	await page.getByRole('button', { name: 'Profile' }).click();
+	await page.getByRole('menuitem', { name: 'Account settings' }).click();
+	await page.getByRole('button', { name: 'Back' }).click();
+
+	await expect(search).toHaveValue('unapplied draft');
+	await expect(page.getByText(market.title, { exact: true })).toBeVisible();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	expect(reads).toEqual([null, 'older']);
 });
 
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {
