@@ -40,7 +40,10 @@ test('retries a failed append from page one', async () => {
 	const history = new ExpenseHistoryState();
 	history.draft.query = 'Market';
 	await history.apply();
-	await history.loadMore();
+	const append = history.loadMore();
+	expect(history.expenses).toEqual([market]);
+	await append;
+	expect(history.expenses).toEqual([market]);
 	expect(history.failed).toBe(true);
 	expect(history.canLoadMore).toBe(false);
 
@@ -49,6 +52,25 @@ test('retries a failed append from page one', async () => {
 	expect(history.failed).toBe(false);
 	expect(history.expenses).toEqual([market]);
 	expect(history.canLoadMore).toBe(true);
+});
+
+test.each(['apply', 'clear', 'reload'] as const)('removes old results during a replacement with %s', async (operation) => {
+	const replacement = Promise.withResolvers<unknown>();
+	let loaded = false;
+	stubFetch(() => loaded ? replacement.promise : jsonResponse({ items: [market], nextCursor: 'older-page' }));
+	const history = new ExpenseHistoryState();
+	await history.open();
+	expect(history.expenses).toEqual([market]);
+
+	loaded = true;
+	history.draft.query = 'Train';
+	const pending = history[operation]();
+	expect(history.expenses).toEqual([]);
+	expect(history.canLoadMore).toBe(false);
+	replacement.resolve(errorResponse(500));
+	await pending;
+	expect(history.expenses).toEqual([]);
+	expect(history.failed).toBe(true);
 });
 
 test('refreshes the applied results even if an old append is in flight', async () => {

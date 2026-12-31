@@ -59,9 +59,9 @@
 		</div>
 		<div class="filter-actions"><button class="primary" disabled={history.loading}>Apply filters</button>{#if history.hasFilters}<button class="quiet" type="button" onclick={() => void history.clear()}>Clear filters</button>{/if}</div>
 	</form>
-	{#if history.failed}<div class="history-message"><p class="error" role="alert">Could not load your expense history. Please try again.</p><button class="quiet" onclick={() => void history.reload()}>Retry</button></div>
-	{:else if history.expenses.length === 0 && !history.loading}<p class="empty">No expenses match these filters.</p>
-	{:else}<ul>{#each history.expenses as expense (expense.id)}<li class="expense-row"><div><strong>{expense.title}</strong><span>{categoryNames.get(expense.categoryId) ?? 'Unknown category'} · {expense.date}{#if expense.note} · {expense.note}{/if}</span></div><div class="expense-actions"><b>{formatCurrency(expense)}</b><button class="quiet" onclick={() => onEdit(expense)}>Edit</button><button class="danger" onclick={() => confirming = expense}>Delete</button></div></li>{/each}</ul>{/if}
+	{#if history.failed}<div class="history-message"><p class="error" role="alert">Could not load your expense history. Please try again.</p><button class="quiet" onclick={() => void history.reload()}>Retry</button></div>{/if}
+	{#if history.expenses.length}<ul>{#each history.expenses as expense (expense.id)}<li class="expense-row"><div><strong>{expense.title}</strong><span>{categoryNames.get(expense.categoryId) ?? 'Unknown category'} · {expense.date}{#if expense.note} · {expense.note}{/if}</span></div><div class="expense-actions"><b>{formatCurrency(expense)}</b><button class="quiet" onclick={() => onEdit(expense)}>Edit</button><button class="danger" onclick={() => confirming = expense}>Delete</button></div></li>{/each}</ul>
+	{:else if !history.loading && !history.failed}<p class="empty">No expenses match these filters.</p>{/if}
 	{#if history.loading}<p class="status">Loading expenses…</p>{/if}
 	{#if history.canLoadMore}<button class="load-more" onclick={() => void history.loadMore()}>Load more</button>{/if}
 </section>

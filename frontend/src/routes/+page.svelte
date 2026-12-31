@@ -35,6 +35,9 @@
 	let accountDirty = $state(false);
 	let savingCurrency = $state(false);
 	let savingPassword = $state(false);
+	let signingOut = $state(false);
+	let busy = $derived(submitting || savingCurrency || savingPassword || signingOut);
+	let ready = $derived(!!session && !loading && !loadError);
 	let currencyError = $state('');
 	let passwordError = $state('');
 	let authNotice = $state('');
@@ -48,9 +51,25 @@
 		void loadSession();
 	});
 
+	function resetSession() {
+		history.release();
+		view = 'dashboard';
+		editing = null;
+		formDirty = false;
+		accountDirty = false;
+		loadError = '';
+		signOutError = '';
+		error = '';
+		currencyError = '';
+		passwordError = '';
+		authNotice = '';
+		toast = null;
+		profileMenuOpen = false;
+	}
+
 	async function loadSession() {
 		loading = true;
-		loadError = '';
+		resetSession();
 		try {
 			await sessionStore.load();
 		} catch {
@@ -69,6 +88,7 @@
 	}
 
 	async function authenticate({ mode, email, password, defaultCurrency }: AuthSubmission) {
+		if (busy || loading) return;
 		error = '';
 		authNotice = '';
 		submitting = true;
@@ -119,10 +139,6 @@
 	async function deleteExpense(expense: Expense) {
 		try {
 			await ledger.remove(expense.id);
-			if (editing?.id === expense.id) {
-				editing = null;
-				error = '';
-			}
 			showToast('success', 'Expense deleted.');
 			return true;
 		} catch {
@@ -150,23 +166,21 @@
 	}
 
 	async function signOut() {
-		if (!canLeaveForm()) return;
+		if (loading || !canLeaveForm()) return;
 		signOutError = '';
+		signingOut = true;
 		try {
 			await sessionStore.signOut();
-			history.release();
-			editing = null;
-			view = 'dashboard';
-			formDirty = false;
-			accountDirty = false;
-			authNotice = '';
+			resetSession();
 		} catch {
 			signOutError = 'Could not sign out. Please try again.';
+		} finally {
+			signingOut = false;
 		}
 	}
 
 	function enterHistory() {
-		if (!canLeaveForm()) return false;
+		if (!ready || !canLeaveForm()) return false;
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
@@ -198,8 +212,7 @@
 	}
 
 	function startAddExpense() {
-		if (view === 'add') return;
-		if (!canLeaveForm()) return;
+		if (view === 'add' || !ready || !canLeaveForm()) return;
 		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
@@ -209,7 +222,7 @@
 	}
 
 	function viewDashboard() {
-		if (!canLeaveForm()) return;
+		if (!ready || !canLeaveForm()) return;
 		if (view === 'history') history.leave();
 		editing = null;
 		formDirty = false;
@@ -218,15 +231,14 @@
 	}
 
 	function canLeaveForm() {
-		if (submitting) return false;
+		if (busy) return false;
 		if (view === 'add') return !formDirty || window.confirm('Discard the changes to this expense?');
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
 	}
 
 	function openAccountSettings() {
-		if (view === 'account') return;
-		if (!canLeaveForm()) return;
+		if (view === 'account' || !ready || !canLeaveForm()) return;
 		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
@@ -238,6 +250,7 @@
 	}
 
 	async function saveDefaultCurrency(currency: string) {
+		if (busy) return false;
 		currencyError = '';
 		savingCurrency = true;
 		try {
@@ -254,15 +267,12 @@
 	}
 
 	async function changePassword(passwords: AccountPasswords) {
+		if (busy) return false;
 		passwordError = '';
 		savingPassword = true;
 		try {
 			await sessionStore.changePassword(passwords);
-			history.release();
-			view = 'dashboard';
-			editing = null;
-			formDirty = false;
-			accountDirty = false;
+			resetSession();
 			authNotice = 'Password changed. Sign in again.';
 			return true;
 		} catch (cause) {
@@ -343,17 +353,17 @@
 <svelte:window onpointerdown={handleWindowPointerDown} onbeforeunload={warnBeforeUnload} />
 <svelte:head><title>ExpTrack</title><meta name="description" content="A private place to record everyday spending." /></svelte:head>
 
-<main class="app">
+<main class="app" inert={signingOut}>
 	<header>
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}>ExpTrack</a>
 		{#if session}
-			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={submitting}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={submitting}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={submitting}>History</button></nav>
+			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || busy}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={!ready || busy}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || busy}>History</button></nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
-					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={submitting}>Profile</button>
+					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={loading || busy}>Profile</button>
 					{#if profileMenuOpen}
 						<div class="profile-menu" role="menu" tabindex="-1" aria-label="Profile" onkeydown={profileMenuKeydown}>
-							<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>
+							{#if ready}<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>{/if}
 							<button role="menuitem" onclick={chooseSignOut}>Sign out</button>
 						</div>
 					{/if}
@@ -369,7 +379,7 @@
 		<section class="auth" aria-labelledby="load-error-title">
 			<h1 id="load-error-title">Your ledger is unavailable.</h1>
 			<p class="error" role="alert">{loadError}</p>
-			<button class="primary" onclick={loadSession}>Retry</button>
+			<button class="primary" disabled={busy} onclick={loadSession}>Retry</button>
 		</section>
 	{:else if !session}
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />

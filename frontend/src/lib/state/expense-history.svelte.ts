@@ -81,7 +81,10 @@ export class ExpenseHistoryState {
 		const request = ++this.#request;
 		this.loading = true;
 		this.failed = false;
-		if (cursor === null) this.#cursor = null;
+		if (cursor === null) {
+			this.#cursor = null;
+			this.expenses = [];
+		}
 		try {
 			const page = await ledger.history(this.#applied, cursor);
 			if (request !== this.#request) return;
