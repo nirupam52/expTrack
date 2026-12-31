@@ -13,6 +13,7 @@ export class ExpenseHistoryState {
 	draft = $state({ query: '' });
 	expenses = $state.raw<Expense[]>([]);
 	loading = $state(false);
+	refreshing = $state(false);
 	failed = $state(false);
 	#applied = $state.raw<ExpenseHistoryFilters>(emptyFilters);
 	#cursor = $state<string | null>(null);
@@ -40,27 +41,30 @@ export class ExpenseHistoryState {
 	}
 
 	open() {
-		this.#applied = emptyFilters;
-		return this.resume();
+		return this.#open(emptyFilters);
 	}
 
 	drillDown(categoryId: number, month: string, currency: string) {
-		this.#applied = { ...emptyFilters, categoryId, currency, ...monthRange(month) };
-		return this.resume();
+		return this.#open({ ...emptyFilters, categoryId, currency, ...monthRange(month) });
 	}
 
-	resume() {
-		this.leave();
-		this.draft.query = this.#applied.query;
+	#open(filters: ExpenseHistoryFilters) {
+		this.#applied = filters;
+		this.draft.query = filters.query;
 		return this.reload();
+	}
+
+	#clearResults() {
+		this.#cursor = null;
+		this.#pages = 0;
+		this.expenses = [];
 	}
 
 	leave() {
 		this.#request++;
-		this.#cursor = null;
-		this.#pages = 0;
-		this.expenses = [];
+		this.#clearResults();
 		this.loading = false;
+		this.refreshing = false;
 		this.failed = false;
 	}
 
@@ -100,7 +104,6 @@ export class ExpenseHistoryState {
 
 	#apply(changes: Partial<ExpenseHistoryFilters>) {
 		this.#applied = { ...this.#applied, ...changes };
-		this.expenses = [];
 		return this.reload();
 	}
 
@@ -108,62 +111,49 @@ export class ExpenseHistoryState {
 		return this.#load(null);
 	}
 
-	async refreshAround(expense: Expense): Promise<boolean | undefined> {
-		const request = ++this.#request;
-		const filters = this.#applied;
-		const pageCount = Math.max(1, this.#pages);
-		const matchesScope = this.matchesScope(expense);
-		let items: Expense[] = [];
-		let cursor: string | null = null;
-		let pages = 0;
-		let found = false;
-		this.loading = true;
-		this.failed = false;
-
-		try {
-			do {
-				const page = await ledger.history(filters, cursor);
-				if (request !== this.#request) return;
-				if (pages === 0) items = page.items;
-				else items = [...items, ...page.items];
-				pages++;
-				cursor = page.nextCursor;
-				found ||= page.items.some((row) => row.id === expense.id);
-			} while (cursor && (pages < pageCount ||
-				(matchesScope && !found && (items.at(-1)?.date ?? expense.date) >= expense.date)));
-			this.expenses = items;
-			this.#cursor = cursor;
-			this.#pages = pages;
-			return found;
-		} catch {
-			if (request === this.#request) this.failed = true;
-		} finally {
-			if (request === this.#request) this.loading = false;
-		}
+	async refresh() {
+		if (this.#pages || this.loading) return this.#load(null, true);
 	}
 
 	async loadMore() {
 		if (this.canLoadMore) await this.#load(this.#cursor);
 	}
 
-	async #load(cursor: string | null) {
+	async #load(cursor: string | null, refresh = false) {
 		const request = ++this.#request;
+		const current = () => request === this.#request;
+		const filters = this.#applied;
+		const append = cursor !== null;
+		const limit = refresh ? Math.max(1, this.#pages) : 1;
+		let pages = 0;
+		let items: Expense[] = [];
 		this.loading = true;
+		this.refreshing = refresh;
 		this.failed = false;
-		if (cursor === null) {
-			this.#cursor = null;
-			this.expenses = [];
-		}
+		if (!append && !refresh) this.#clearResults();
+
 		try {
-			const page = await ledger.history(this.#applied, cursor);
-			if (request !== this.#request) return;
-			this.expenses = cursor === null ? page.items : [...this.expenses, ...page.items];
-			this.#cursor = page.nextCursor;
-			this.#pages = cursor === null ? 1 : this.#pages + 1;
+			do {
+				const page = await ledger.history(filters, cursor);
+				if (!current()) return;
+				if (pages === 0) items = page.items;
+				else items.push(...page.items);
+				pages++;
+				cursor = page.nextCursor;
+			} while (cursor !== null && pages < limit);
+			this.expenses = append ? [...this.expenses, ...items] : items;
+			this.#cursor = cursor;
+			this.#pages = append ? this.#pages + 1 : pages;
 		} catch {
-			if (request === this.#request) this.failed = true;
+			if (!current()) return;
+			if (refresh) this.#clearResults();
+			this.failed = true;
 		} finally {
-			if (request === this.#request) this.loading = false;
+			if (current()) {
+				this.loading = false;
+				this.refreshing = false;
+			}
 		}
+		return current;
 	}
 }

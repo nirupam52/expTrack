@@ -2,9 +2,10 @@
 	import type { Expense } from '$lib/api/types';
 	import { formatCurrency } from '$lib/utils/format-currency';
 
-	let { expenses, names, onViewHistory, onEditExpense }: {
+	let { expenses, names, stale, onViewHistory, onEditExpense }: {
 		expenses: Expense[];
 		names: Map<number, string>;
+		stale: boolean;
 		onViewHistory: () => void;
 		onEditExpense?: (expense: Expense, trigger: HTMLButtonElement) => void;
 	} = $props();
@@ -30,12 +31,12 @@
 		{/if}
 	</div>
 	{#if expenses.length}
-		<ul>
+		<ul inert={stale}>
 			{#each expenses as expense (expense.id)}
 				{@const category = names.get(expense.categoryId) ?? 'Unknown category'}
 				<li>
 					{#if onEditExpense}
-						<button class="expense-row editable" aria-label={`Edit ${expense.title}`} onclick={(event) => onEditExpense?.(expense, event.currentTarget)}>
+						<button class="expense-row editable" data-expense-id={expense.id} aria-label={`Edit ${expense.title}`} onclick={(event) => onEditExpense?.(expense, event.currentTarget)}>
 							{@render row(expense, category)}
 						</button>
 					{:else}

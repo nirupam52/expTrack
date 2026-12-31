@@ -297,60 +297,88 @@ test('reopens History with blank filters and no old rows while page one loads', 
 	await expect(page.getByText('Market', { exact: true })).toBeVisible();
 });
 
-for (const [failure, reconciliation] of [[500, 'present'], [504, 'present'], [500, 'absent'], [500, 'failed']] as const) {
-	test(`requires an exact ID match to retry a ${failure} delete with a ${reconciliation} ledger response`, async ({ page }) => {
+for (const result of [204, 404, 'cancel', 'csrf-404', 'unexpected-200'] as const) {
+	test(`uses only the target DELETE to confirm removal: ${result}`, async ({ page }) => {
 		await mockLedger(page);
-		await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
-		await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
-		const release = Promise.withResolvers<void>();
+		let overviewReads = 0;
+		let historyReads = 0;
 		let deletes = 0;
-		await page.route(/\/api\/expenses(?:\?.*)?$/, async (route) => {
-			if (!deletes || new URL(route.request().url()).searchParams.has('categoryId')) {
-				return route.fulfill({ json: { items: dashboard.recentExpenses, nextCursor: null } });
-			}
-			await release.promise;
-			if (reconciliation === 'failed') return route.fulfill({ status: 500 });
-			const items = reconciliation === 'present' ? dashboard.recentExpenses : [];
-			return route.fulfill({ json: { items, nextCursor: null } });
+		let removed = false;
+		const release = Promise.withResolvers<void>();
+		await page.route('**/api/expenses/dashboard', (route) => {
+			overviewReads++;
+			const json = removed ? { ...dashboard, currencies: [], recentExpenses: [] } : dashboard;
+			return route.fulfill({ json });
 		});
-		await page.route('**/api/expenses/1', (route) => {
-			deletes++;
-			return route.fulfill({ status: failure });
+		await page.route('**/api/auth/csrf', (route) => result === 'csrf-404'
+			? route.fulfill({ status: 404 })
+			: route.fulfill({ json: { token: 'test-token' } }));
+		await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+			historyReads++;
+			return route.fulfill({ json: { items: removed ? [] : dashboard.recentExpenses, nextCursor: null } });
+		});
+		await page.route('**/api/expenses/1', async (route) => {
+			expect(route.request().method()).toBe('DELETE');
+			if (++deletes === 1) {
+				await release.promise;
+				if (result === 'cancel') removed = true;
+				return route.fulfill({ status: result === 'unexpected-200' ? 200 : 500 });
+			}
+			removed = true;
+			return route.fulfill({ status: typeof result === 'number' ? result : 204 });
 		});
 
 		await page.goto('/');
-		await page.getByRole('navigation').getByRole('button', { name: 'History' }).click();
-		await page.getByRole('button', { name: 'All categories' }).click();
-		await page.getByRole('dialog', { name: 'Category' }).getByRole('button', { name: 'Groceries' }).click();
+		await page.getByRole('button', { name: 'View Groceries expenses for August 2026 in USD' }).click();
 		await page.getByRole('button', { name: /Market/ }).click();
 		await page.getByRole('button', { name: 'Delete expense…', exact: true }).click();
 		const dialog = page.getByRole('alertdialog');
-		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		const cancel = dialog.getByRole('button', { name: 'Cancel' });
+		const remove = dialog.getByRole('button', { name: 'Delete expense', exact: true });
+		await expect(cancel).toBeFocused();
 		await page.keyboard.press('Shift+Tab');
-		await expect(dialog.getByRole('button', { name: 'Delete expense', exact: true })).toBeFocused();
+		await expect(remove).toBeFocused();
 		await page.keyboard.press('Tab');
-		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expect(cancel).toBeFocused();
 		try {
-			await dialog.getByRole('button', { name: 'Delete expense', exact: true }).click();
-			await expect(dialog.getByRole('alert')).toHaveText("Couldn't confirm deletion. Checking your ledger…");
-			await page.keyboard.press('Escape');
-			await expect(dialog).toBeVisible();
+			await remove.click();
+			if (result !== 'csrf-404') {
+				await expect(dialog.getByRole('button', { name: 'Deleting…' })).toBeDisabled();
+				await page.keyboard.press('Escape');
+				await expect(dialog).toBeVisible();
+			}
 		} finally {
 			release.resolve();
 		}
-		if (reconciliation === 'present') {
-			await expect(dialog.getByRole('alert')).toContainText("It's still in your ledger.");
-			await expect(dialog.getByRole('button', { name: 'Delete again' })).toBeEnabled();
-			await dialog.getByRole('button', { name: 'Cancel' }).click();
+		if (result === 'csrf-404') {
+			await expect(dialog.getByRole('alert')).toContainText('Could not delete the expense.');
+			expect(deletes).toBe(0);
+			await cancel.click();
 			await expect(page.getByRole('button', { name: 'Delete expense…' })).toBeFocused();
-		} else {
-			await expect(dialog.getByRole('alert')).toHaveText("Couldn't confirm whether it was deleted. Check History before trying again.");
-			await expect(dialog.getByRole('button', { name: /Delete/ })).toHaveCount(0);
-			await dialog.getByRole('button', { name: 'Close' }).click();
-			await expect(page.getByRole('dialog', { name: 'Edit expense' })).toBeHidden();
+			expect(historyReads).toBe(1);
+			return;
 		}
-		expect(deletes).toBe(1);
-		await expect(page.getByText('Expense deleted.', { exact: true })).toHaveCount(0);
+		await expect(dialog.getByRole('alert')).toContainText("Couldn't confirm deletion.");
+		expect(historyReads).toBe(1);
+		expect(overviewReads).toBe(1);
+		if (typeof result === 'number') {
+			await dialog.getByRole('button', { name: 'Delete again' }).click();
+			await expect(page.getByText(
+				result === 204 ? 'Expense deleted.' : 'Expense is not in your ledger.', { exact: true }
+			)).toBeVisible();
+			expect(deletes).toBe(2);
+		} else {
+			await cancel.click();
+			expect(deletes).toBe(1);
+		}
+		await expect(page.getByRole('dialog', { name: 'Edit expense' })).toBeHidden();
+		await expect.poll(() => [historyReads, overviewReads]).toEqual([2, 2]);
+		if (removed) {
+			await expect(page.getByText('No expenses match these filters.')).toBeVisible();
+			await page.getByRole('button', { name: 'Back to Overview' }).click();
+			await expect(page.getByText('$42.50')).toHaveCount(0);
+			await expect(page.getByRole('heading', { name: 'Overview' })).toBeFocused();
+		}
 	});
 }
 
@@ -481,28 +509,30 @@ for (const operation of ['create', 'edit'] as const) {
 		await page.goto('/');
 		const nav = page.getByRole('navigation', { name: 'Main navigation' });
 		const history = nav.getByRole('button', { name: 'History' });
+		const sheet = page.getByRole('dialog', { name: operation === 'create' ? 'New expense' : 'Edit expense' });
 		if (operation === 'edit') {
 			await history.click();
-			await page.getByRole('button', { name: 'Edit', exact: true }).click();
+			await page.getByRole('button', { name: /Market/ }).click();
 		} else {
 			await nav.getByRole('button', { name: 'Add expense' }).click();
-			await page.getByLabel('Amount').fill('30.00');
+			await sheet.getByLabel('Amount').fill('30.00');
+			await sheet.getByRole('button', { name: 'Groceries' }).click();
 		}
-		const title = page.getByLabel('What was it?');
+		const title = sheet.getByLabel('What was it?');
 		await title.fill(saved.title);
-		await page.getByRole('button', { name: operation === 'create' ? 'Save expense' : 'Save changes' }).click();
+		await sheet.getByRole('button', { name: operation === 'create' ? 'Save expense' : 'Save changes' }).click();
 		try {
 			await dispatched.promise;
 			await expect(title).toBeDisabled();
-			await expect(history).toBeDisabled();
-			await expect(page.getByRole('button', { name: 'Profile' })).toBeDisabled();
-			if (operation === 'edit') await expect(page.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-			await page.getByRole('link', { name: 'ExpTrack' }).click();
+			await expect(sheet.getByRole('button', { name: 'Close expense sheet' })).toBeDisabled();
+			await page.keyboard.press('Escape');
+			await expect(sheet).toBeVisible();
 			await expect(title).toHaveValue(saved.title);
 			expect(historyReads).toBe(operation === 'create' ? 0 : 1);
 		} finally {
 			hold.resolve();
 		}
+		await expect(sheet).toBeHidden();
 		if (operation === 'create') await history.click();
 		await expect(page.getByText(saved.title, { exact: true })).toBeVisible();
 		expect(historyReads).toBe(operation === 'create' ? 1 : 2);
@@ -521,16 +551,18 @@ test('warns of duplicates only when an attempted create is unconfirmed', async (
 
 	await page.goto('/');
 	await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Add expense' }).click();
-	await page.getByLabel('What was it?').fill('Coffee');
-	await page.getByLabel('Amount').fill('4.00');
-	const save = page.getByRole('button', { name: 'Save expense' });
-	const error = page.getByRole('alert');
+	const sheet = page.getByRole('dialog', { name: 'New expense' });
+	await sheet.getByLabel('What was it?').fill('Coffee');
+	await sheet.getByLabel('Amount').fill('4.00');
+	await sheet.getByRole('button', { name: 'Groceries' }).click();
+	const save = sheet.getByRole('button', { name: 'Save expense' });
+	const error = sheet.getByRole('alert');
 	await save.click();
 	await expect(error).toHaveText('Could not save the expense. Please try again.');
 	expect(posts).toBe(0);
 	csrfFails = false;
 	await save.click();
-	await expect(error).toHaveText('Enter a title, positive amount, category, and date.');
+	await expect(error).toHaveText('Check the amount and other expense details.');
 	await save.click();
 	await expect(error).toContainText('Saving again can create a duplicate');
 	await expect(page.getByLabel('What was it?')).toHaveValue('Coffee');
@@ -563,6 +595,130 @@ test('Account Back keeps History pages and unapplied search', async ({ page }) =
 	await expect(page.getByText(market.title, { exact: true })).toBeVisible();
 	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
 	expect(reads).toEqual([null, 'older']);
+});
+
+test('saving from Account refreshes both retained History pages without applying the draft search', async ({ page }) => {
+	await mockLedger(page);
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: dashboard }));
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	const market = dashboard.recentExpenses[0];
+	const older = { ...market, id: 2, title: 'Older market' };
+	const saved = { ...market, id: 3, title: 'Fresh market' };
+	const reads: Array<[string | null, string | null]> = [];
+	let committed = false;
+	await page.route(/\/api\/expenses(?:\?.*)?$/, (route) => {
+		if (route.request().method() === 'POST') {
+			committed = true;
+			return route.fulfill({ status: 201, json: saved });
+		}
+		const params = new URL(route.request().url()).searchParams;
+		const cursor = params.get('cursor');
+		reads.push([params.get('query'), cursor]);
+		const items = cursor ? [older] : committed ? [saved, market] : [market];
+		return route.fulfill({ json: { items, nextCursor: cursor ? null : 'older' } });
+	});
+
+	await page.goto('/');
+	const nav = page.getByRole('navigation', { name: 'Main navigation' });
+	await nav.getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: 'Load more' }).click();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	const search = page.getByLabel('Search title or note');
+	await search.fill('unapplied draft');
+	await page.getByRole('button', { name: 'Profile' }).click();
+	await page.getByRole('menuitem', { name: 'Account settings' }).click();
+
+	await nav.getByRole('button', { name: 'Add expense' }).click();
+	const sheet = page.getByRole('dialog', { name: 'New expense' });
+	await sheet.getByLabel('What was it?').fill(saved.title);
+	await sheet.getByLabel('Amount').fill('30.00');
+	await sheet.getByRole('button', { name: 'Groceries' }).click();
+	await sheet.getByRole('button', { name: 'Save expense' }).click();
+	await expect(sheet).toBeHidden();
+	await page.getByRole('button', { name: 'Back' }).click();
+
+	await expect(search).toHaveValue('unapplied draft');
+	await expect(page.getByText(saved.title, { exact: true })).toBeVisible();
+	await expect(page.getByText(older.title, { exact: true })).toBeVisible();
+	expect(reads).toEqual([[null, null], [null, 'older'], [null, null], [null, 'older']]);
+});
+
+test('a superseded edit refresh cannot steal focus or reload extra pages', async ({ page }) => {
+	await mockLedger(page);
+	const manyCategories = [...categories, { id: 3, name: 'Third' }, { id: 4, name: 'Fourth' }, { id: 5, name: 'Old hint' }];
+	await page.route('**/api/categories', (route) => route.fulfill({ json: manyCategories }));
+	const oldOverview = { ...dashboard, currencies: [{ ...dashboard.currencies[0], categories: [{ categoryId: 5, amountMinor: '4250' }] }] };
+	await page.route('**/api/expenses/dashboard', (route) => route.fulfill({ json: oldOverview }));
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	const market = dashboard.recentExpenses[0];
+	const saved = { ...market, date: '2000-01-01' };
+	const fresh = { ...market, id: 2, title: 'New search result' };
+	const held = Promise.withResolvers<void>();
+	const refreshed = Promise.withResolvers<void>();
+	let edited = false;
+	let refreshes = 0;
+	await page.route(/\/api\/expenses(?:\?.*)?$/, async (route) => {
+		const query = new URL(route.request().url()).searchParams.get('query');
+		if (query) return route.fulfill({ json: { items: [fresh], nextCursor: null } });
+		if (!edited) return route.fulfill({ json: { items: [market], nextCursor: 'later' } });
+		refreshes++;
+		refreshed.resolve();
+		await held.promise;
+		return route.fulfill({ json: { items: [market], nextCursor: 'later' } });
+	});
+	await page.route('**/api/expenses/1', (route) => {
+		edited = true;
+		return route.fulfill({ json: saved });
+	});
+
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
+	const nav = page.getByRole('navigation', { name: 'Main navigation' });
+	await nav.getByRole('button', { name: 'History' }).click();
+	await page.getByRole('button', { name: /Market/ }).click();
+	const edit = page.getByRole('dialog', { name: 'Edit expense' });
+	await edit.getByRole('button', { name: 'Save changes' }).click();
+	try {
+		await refreshed.promise;
+		await expect(edit).toBeHidden();
+		const search = page.getByRole('searchbox');
+		await search.fill('New search');
+		await page.getByRole('button', { name: 'Search', exact: true }).click();
+		await expect(page.getByText(fresh.title, { exact: true })).toBeVisible();
+		await nav.getByRole('button', { name: 'Add expense' }).click();
+		const add = page.getByRole('dialog', { name: 'New expense' });
+		await expect(add.getByRole('button', { name: 'Old hint' })).toHaveCount(0);
+		const response = page.waitForResponse((value) => value.url().endsWith('/api/expenses'));
+		held.resolve();
+		await (await response).finished();
+		await expect(add.getByLabel('Amount')).toBeFocused();
+		expect(refreshes).toBe(1);
+	} finally {
+		held.resolve();
+	}
+});
+
+test('shows an Overview refresh failure and prevents edits from stale recent rows', async ({ page }) => {
+	await mockLedger(page);
+	let reads = 0;
+	const edited = { ...dashboard.recentExpenses[0], title: 'Updated market' };
+	await page.route('**/api/expenses/dashboard', (route) => {
+		if (++reads === 2) return route.fulfill({ status: 500 });
+		return route.fulfill({ json: reads === 1 ? dashboard : { ...dashboard, recentExpenses: [edited] } });
+	});
+	await page.route('**/api/auth/csrf', (route) => route.fulfill({ json: { token: 'test-token' } }));
+	await page.route('**/api/expenses/1', (route) => route.fulfill({ json: edited }));
+
+	await page.goto('/');
+	const row = page.getByRole('button', { name: 'Edit Market' });
+	await row.click();
+	await page.getByRole('dialog', { name: 'Edit expense' }).getByRole('button', { name: 'Save changes' }).click();
+	await expect(page.getByRole('alert')).toHaveText('Could not refresh Overview. Totals may be out of date.');
+	await row.focus();
+	await expect(row).not.toBeFocused();
+	await page.getByRole('button', { name: 'Retry' }).click();
+	await expect(page.getByRole('button', { name: 'Edit Updated market' })).toBeVisible();
+	await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('distinguishes no current-month spending from no expenses', async ({ page }) => {

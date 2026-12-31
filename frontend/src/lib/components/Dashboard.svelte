@@ -30,22 +30,27 @@
 	onDestroy(() => { request++; });
 
 	export async function load() {
-		const current = ++request;
+		const id = ++request;
+		const current = () => request === id;
 		loading = true;
 		error = '';
 		try {
 			const response = await ledger.dashboard();
-			if (request !== current) return;
+			if (!current()) return;
 			dashboard = response;
 			onLoaded(response);
 			if (!response.currencies.some((item) => item.currency === selectedCurrency)) {
 				selectedCurrency = response.currencies.find((item) => item.currency === session.current?.defaultCurrency)?.currency ?? response.currencies[0]?.currency ?? '';
 			}
 		} catch {
-			if (request === current) error = 'Could not load your dashboard. Please try again.';
+			if (!current()) return;
+			error = dashboard
+				? 'Could not refresh Overview. Totals may be out of date.'
+				: 'Could not load your dashboard. Please try again.';
 		} finally {
-			if (request === current) loading = false;
+			if (current()) loading = false;
 		}
+		return current;
 	}
 
 	function categoryRows(categories: { categoryId: number; amountMinor: string }[]) {
@@ -60,9 +65,10 @@
  <section class="dashboard" aria-labelledby={dashboard ? 'dashboard-title' : undefined}>
 	{#if loading && !dashboard}
 		<p class="status">Loading your dashboard...</p>
-	{:else if error && !dashboard}
+	{:else if error}
 		<div class="dashboard-message"><p class="error" role="alert">{error}</p><button class="primary" onclick={() => void load()}>Retry</button></div>
-	{:else if dashboard}
+	{/if}
+	{#if dashboard}
 		{@const month = dashboard.month}
 		{@const monthDate = new Date(`${month}-01T00:00:00Z`)}
 		{@const monthLabel = monthYearFormat.format(monthDate)}
@@ -83,7 +89,7 @@
 				</section>
 			{/if}
 
-			<RecentExpenses expenses={dashboard.recentExpenses} names={categoryNames} {onViewHistory} {onEditExpense} />
+			<RecentExpenses expenses={dashboard.recentExpenses} names={categoryNames} stale={loading || !!error} {onViewHistory} {onEditExpense} />
 		</div>
 	{/if}
 </section>

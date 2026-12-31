@@ -1,22 +1,22 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import type { Expense } from '$lib/api/types';
-	import { reconcileExpenseDeletion } from '$lib/state/expense-delete';
+	import { MutationUnconfirmedError } from '$lib/api/client';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import { formatCurrency } from '$lib/utils/format-currency';
 	import { keepTabInDialog } from '$lib/utils/modal-focus';
 
-	let { expense, onCancel, onDeleted }: {
+	let { expense, onCancel, onDone }: {
 		expense: Expense;
 		onCancel: (unconfirmed: boolean) => void;
-		onDeleted: (expense: Expense) => void;
+		onDone: (result: 'deleted' | 'absent') => void;
 	} = $props();
 	const id = $props.id();
 	const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
 	let dialog: HTMLDialogElement;
 	let cancelButton: HTMLButtonElement;
-	let state = $state<'ready' | 'deleting' | 'checking' | 'present' | 'unknown'>('ready');
-	let locked = $derived(state === 'deleting' || state === 'checking');
+	let deleting = $state(false);
+	let failure = $state<'failed' | 'unknown' | null>(null);
 	let category = $derived(ledger.categories.find(({ id }) => id === expense.categoryId)?.name);
 
 	onMount(() => {
@@ -28,28 +28,27 @@
 
 	function cancel(event?: Event) {
 		event?.preventDefault();
-		if (locked) return;
+		if (deleting) return;
 		dialog.close();
-		onCancel(state === 'unknown');
+		onCancel(failure === 'unknown');
 	}
 
 	async function confirm() {
-		if (locked || state === 'unknown') return;
-		const target = expense;
-		state = 'deleting';
+		if (deleting) return;
+		deleting = true;
 		try {
-			await ledger.remove(target.id);
-		} catch {
-			state = 'checking';
-			state = await reconcileExpenseDeletion(target);
-			await tick();
-			if (dialog?.open) cancelButton.focus();
-			return;
+			const result = await ledger.remove(expense.id);
+			if (dialog.open) {
+				dialog.close();
+				onDone(result);
+			}
+		} catch (cause) {
+			if (failure !== 'unknown') failure = cause instanceof MutationUnconfirmedError ? 'unknown' : 'failed';
+		} finally {
+			deleting = false;
 		}
-		if (dialog?.open) {
-			dialog.close();
-			onDeleted(target);
-		}
+		await tick();
+		if (dialog?.open) cancelButton.focus();
 	}
 </script>
 
@@ -60,18 +59,15 @@
 		This permanently removes the expense and cannot be undone.
 	</p>
 	<p class="message" role="alert">
-		{#if state === 'checking'}Couldn't confirm deletion. Checking your ledger…
-		{:else if state === 'present'}Couldn't confirm deletion. It's still in your ledger.
-		{:else if state === 'unknown'}Couldn't confirm whether it was deleted. Check History before trying again.
+		{#if !deleting && failure === 'unknown'}Couldn't confirm deletion. You can retry this expense.
+		{:else if !deleting && failure === 'failed'}Could not delete the expense. Please try again.
 		{/if}
 	</p>
 	<div class="dialog-actions">
-		<button type="button" class="quiet" bind:this={cancelButton} onclick={cancel} disabled={locked}>{state === 'unknown' ? 'Close' : 'Cancel'}</button>
-		{#if state !== 'unknown'}
-			<button type="button" class="danger destructive" onclick={confirm} disabled={locked}>
-				{state === 'deleting' ? 'Deleting…' : state === 'present' ? 'Delete again' : 'Delete expense'}
-			</button>
-		{/if}
+		<button type="button" class="quiet" bind:this={cancelButton} onclick={cancel} disabled={deleting}>Cancel</button>
+		<button type="button" class="danger destructive" onclick={confirm} disabled={deleting}>
+			{deleting ? 'Deleting…' : failure ? 'Delete again' : 'Delete expense'}
+		</button>
 	</div>
 </dialog>
 

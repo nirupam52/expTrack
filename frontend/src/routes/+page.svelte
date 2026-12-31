@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { flushSync, onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { HttpError } from '$lib/api/client';
+	import { HttpError, MutationUnconfirmedError } from '$lib/api/client';
 	import type { AccountPasswords, AuthSubmission, Dashboard as DashboardData, Expense, ExpenseDraft } from '$lib/api/types';
 	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
@@ -20,7 +20,7 @@
 		id: number;
 		message: string;
 		expense?: Expense;
-		filteredOut?: boolean;
+		location?: 'filtered' | 'outside-window';
 	};
 	type View = 'dashboard' | 'history' | 'account';
 	const history = new ExpenseHistoryState();
@@ -51,11 +51,15 @@
 	let confirmingDelete = $state<Expense | null>(null);
 	let deleteTrigger = $state<HTMLButtonElement>();
 	let view = $state<View>('dashboard');
+	let focusVersion = 0;
 	let formDirty = $state(false);
 	let accountDirty = $state(false);
 	let accountFromHistory = false;
 	let savingCurrency = $state(false);
 	let savingPassword = $state(false);
+	let signingOut = $state(false);
+	let busy = $derived(submitting || savingCurrency || savingPassword || signingOut);
+	let ready = $derived(!!session && !loading && !loadError);
 	let currencyError = $state('');
 	let passwordError = $state('');
 	let authNotice = $state('');
@@ -69,9 +73,33 @@
 		void loadSession();
 	});
 
+	function showView(next: View) {
+		focusVersion++;
+		view = next;
+		accountDirty = false;
+		if (next !== 'account') accountFromHistory = false;
+	}
+
+	function resetSession() {
+		history.release();
+		closeEntry();
+		confirmingDelete = null;
+		drill = null;
+		dashboardData = null;
+		suspended = null;
+		toast = null;
+		loadError = '';
+		signOutError = '';
+		currencyError = '';
+		passwordError = '';
+		authNotice = '';
+		profileMenuOpen = false;
+		showView('dashboard');
+	}
+
 	async function loadSession() {
 		loading = true;
-		loadError = '';
+		resetSession();
 		try {
 			await sessionStore.load();
 		} catch {
@@ -90,6 +118,7 @@
 	}
 
 	async function authenticate({ mode, email, password, defaultCurrency }: AuthSubmission) {
+		if (busy || loading) return;
 		error = '';
 		authNotice = '';
 		submitting = true;
@@ -103,38 +132,48 @@
 		}
 	}
 
+	function refreshLedger() {
+		dashboardData = null;
+		const overview = dashboard?.load();
+		const results = history.refresh();
+		return view === 'dashboard' ? overview : results;
+	}
+
 	async function saveEntry(another: boolean) {
-		if (!entry || submitting) return false;
+		if (!entry || busy) return false;
 		error = '';
-		saveUnknown = false;
 		submitting = true;
 		const original = editing;
 		try {
 			const saved = original ? await ledger.update(original.id, entry) : await ledger.add(entry);
 			const message = `Saved “${saved.title}” · ${formatCurrency(saved)}`;
 			formDirty = false;
-			if (another) entryStatus = message;
-			else if (original) void finishEdit(saved);
-			else {
+			saveUnknown = false;
+			if (another) {
+				entryStatus = message;
+				void refreshLedger();
+			} else {
+				const offset = editOffset;
 				closeEntry();
-				addTrigger?.focus({ preventScroll: true });
+				const inHistory = view === 'history';
+				if (original && inHistory) history.draft.query = history.filters.query;
+				const location = inHistory && !history.matchesScope(saved) ? 'filtered' : undefined;
+				const toastId = showToast(message, saved, location);
+				const refresh = refreshLedger();
+				if (original) void restoreExpenseFocus(refresh, saved.id, offset);
+				else addTrigger?.focus({ preventScroll: true });
+				if (inHistory && !location) void refresh?.then((current) => {
+					if (current?.() && !history.failed && toast?.id === toastId &&
+						!history.expenses.some(({ id }) => id === saved.id)) {
+						toast = { ...toast, location: 'outside-window' };
+					}
+				});
 			}
-			const filteredOut = view === 'history' && !history.matchesScope(saved);
-			if (!another) showToast(message, saved, filteredOut);
-			if (!original && view === 'history') {
-				if (filteredOut || !history.filters.query) void history.reload();
-				else {
-					const toastId = toast?.id;
-					void history.refreshAround(saved).then((found) => {
-						if (found === false && toast && toast.id === toastId) toast = { ...toast, filteredOut: true };
-					});
-				}
-			}
-			void dashboard?.load();
 			return true;
 		} catch (cause) {
 			if (isBadRequest(cause)) error = cause.detail || 'Check the amount and other expense details.';
-			else saveUnknown = true;
+			else if (cause instanceof MutationUnconfirmedError) saveUnknown = true;
+			else error = 'Could not save the expense. Please try again.';
 			return false;
 		} finally {
 			submitting = false;
@@ -147,24 +186,16 @@
 		confirmingDelete = editing;
 	}
 
-	async function finishDelete(deleted: boolean) {
+	function finishDelete(result?: 'deleted' | 'absent') {
 		confirmingDelete = null;
 		closeEntry();
-		if (deleted) showToast('Expense deleted.');
-		if (view === 'history') {
-			await history.reload();
-			await tick();
-			if (view === 'history' && !entry) document.getElementById('history-title')?.focus();
-		} else {
-			await dashboard?.load();
-			await tick();
-			if (!entry && view === 'dashboard') document.getElementById('dashboard-title')?.focus();
-		}
+		if (result) showToast(result === 'deleted' ? 'Expense deleted.' : 'Expense is not in your ledger.');
+		void restoreExpenseFocus(refreshLedger());
 	}
 
 	function cancelDelete(unconfirmed: boolean) {
 		if (unconfirmed) {
-			void finishDelete(false);
+			finishDelete();
 			return;
 		}
 		confirmingDelete = null;
@@ -175,41 +206,33 @@
 		return cause instanceof HttpError && cause.status === 400;
 	}
 
-	function showToast(message: string, expense?: Expense, filteredOut?: boolean) {
+	function showToast(message: string, expense?: Expense, location?: Toast['location']) {
 		const id = ++toastSequence;
-		toast = { id, message, expense, filteredOut };
+		toast = { id, message, expense, location };
 		window.setTimeout(() => {
 			if (toast?.id === id) toast = null;
 		}, 6000);
+		return id;
 	}
 
 	async function signOut() {
-		if (!canLeaveForm()) return;
+		if (loading || !canLeaveForm()) return;
 		signOutError = '';
+		signingOut = true;
 		try {
 			await sessionStore.signOut();
-			history.release();
-			drill = null;
-			dashboardData = null;
-			suspended = null;
-			toast = null;
-			editing = null;
-			view = 'dashboard';
-			formDirty = false;
-			accountDirty = false;
-			authNotice = '';
+			resetSession();
 		} catch {
 			signOutError = 'Could not sign out. Please try again.';
+		} finally {
+			signingOut = false;
 		}
 	}
 
 	function enterHistory() {
-		if (!canLeaveForm()) return false;
+		if (!ready || !canLeaveForm()) return false;
 		toast = null;
-		editing = null;
-		formDirty = false;
-		accountDirty = false;
-		view = 'history';
+		showView('history');
 		return true;
 	}
 
@@ -232,11 +255,13 @@
 	async function returnToOverview() {
 		const previous = drill;
 		viewDashboard();
+		const version = focusVersion;
 		await tick();
-		if (previous) {
+		if (!previous || version !== focusVersion || entry || view !== 'dashboard') return;
+		if (isFocusTarget(previous.trigger)) {
 			previous.trigger.focus({ preventScroll: true });
 			window.scrollTo(0, previous.scroll);
-		}
+		} else document.getElementById('dashboard-title')?.focus();
 	}
 
 	function editExpense(expense: Expense, trigger?: HTMLElement) {
@@ -251,20 +276,28 @@
 			date: expense.date, note: expense.note ?? '', currency: expense.currency }, trigger);
 	}
 
-	async function finishEdit(saved: Expense) {
-		const offset = editOffset;
-		closeEntry();
-		if (view !== 'history') return;
-		history.draft.query = history.filters.query;
-		const found = await history.refreshAround(saved);
+	function isFocusTarget(node: HTMLElement | null): node is HTMLElement {
+		return !!node?.isConnected && node.checkVisibility({ visibilityProperty: true }) &&
+			!node.closest('[inert]') && !node.matches(':disabled');
+	}
+
+	async function restoreExpenseFocus(
+		refresh: ReturnType<typeof refreshLedger>, expenseId?: number, offset?: number
+	) {
+		const origin = view;
+		const version = focusVersion;
+		const current = await refresh;
 		await tick();
-		if (found === undefined || view !== 'history' || entry) return;
-		const row = found ? document.querySelector<HTMLButtonElement>(`[data-expense-id="${saved.id}"]`) : null;
-		if (row) {
+		if (!current?.() || version !== focusVersion || view !== origin || entry || document.querySelector('dialog[open]')) return;
+		const inHistory = origin === 'history';
+		const heading = document.getElementById(inHistory ? 'history-title' : 'dashboard-title');
+		const list = heading?.closest(inHistory ? '.history' : '.dashboard');
+		const row = expenseId === undefined ? null : list?.querySelector<HTMLButtonElement>(`[data-expense-id="${expenseId}"]`) ?? null;
+		if (isFocusTarget(row)) {
 			row.focus({ preventScroll: true });
 			if (offset !== undefined) window.scrollBy(0, row.getBoundingClientRect().top - offset);
 			else row.scrollIntoView({ block: 'nearest' });
-		} else document.getElementById('history-title')?.focus();
+		} else if (isFocusTarget(heading)) heading.focus();
 	}
 
 	function closeEntry() {
@@ -301,6 +334,7 @@
 	}
 
 	function openEntry(draft: ExpenseDraft, trigger?: HTMLElement) {
+		focusVersion++;
 		error = '';
 		formDirty = false;
 		flushSync(() => { entry = draft; });
@@ -308,7 +342,7 @@
 	}
 
 	function startAddExpense(trigger?: HTMLElement) {
-		if (entry || !session || !canLeaveForm()) return;
+		if (entry || !session || !ready || !canLeaveForm()) return;
 		if (suspended) {
 			returnToDraft(trigger);
 			return;
@@ -319,43 +353,36 @@
 	}
 
 	function viewDashboard() {
-		if (!canLeaveForm()) return;
+		if (!ready || !canLeaveForm()) return;
 		drill = null;
 		toast = null;
-		if (view === 'history') history.leave();
-		editing = null;
-		formDirty = false;
-		accountDirty = false;
-		view = 'dashboard';
+		if (view === 'history' || accountFromHistory) history.leave();
+		showView('dashboard');
 	}
 
 	function canLeaveForm() {
+		if (busy) return false;
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
 	}
 
 	function openAccountSettings() {
-		if (view === 'account') return;
-		if (!canLeaveForm()) return;
+		if (view === 'account' || !ready || !canLeaveForm()) return;
 		accountFromHistory = view === 'history';
 		toast = null;
-		editing = null;
-		error = '';
-		formDirty = false;
-		accountDirty = false;
 		currencyError = '';
 		passwordError = '';
-		view = 'account';
+		showView('account');
 	}
 
 	function closeAccountSettings() {
 		if (!canLeaveForm()) return;
-		accountDirty = false;
-		view = accountFromHistory ? 'history' : 'dashboard';
+		showView(accountFromHistory ? 'history' : 'dashboard');
 		void tick().then(() => profileTrigger?.focus());
 	}
 
 	async function saveDefaultCurrency(currency: string) {
+		if (busy) return false;
 		currencyError = '';
 		savingCurrency = true;
 		try {
@@ -372,19 +399,12 @@
 	}
 
 	async function changePassword(passwords: AccountPasswords) {
+		if (busy) return false;
 		passwordError = '';
 		savingPassword = true;
 		try {
 			await sessionStore.changePassword(passwords);
-			history.release();
-			drill = null;
-			dashboardData = null;
-			suspended = null;
-			toast = null;
-			view = 'dashboard';
-			editing = null;
-			formDirty = false;
-			accountDirty = false;
+			resetSession();
 			authNotice = 'Password changed. Sign in again.';
 			return true;
 		} catch (cause) {
@@ -465,29 +485,29 @@
 <svelte:window onpointerdown={handleWindowPointerDown} onbeforeunload={warnBeforeUnload} />
 <svelte:head><title>ExpTrack</title><meta name="description" content="A private place to record everyday spending." /></svelte:head>
 
-<main class="app">
+<main class="app" inert={signingOut}>
 	<header class="shell-header">
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}><span aria-hidden="true">E</span>ExpTrack</a>
 		{#if session}
 			<nav class="bottom-nav" aria-label="Main navigation">
-				<button class:active={view === 'dashboard'} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard}>
+				<button class:active={view === 'dashboard'} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || savingCurrency || savingPassword}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="4" width="16" height="16" rx="4" /></svg>
 					Overview
 				</button>
-				<button class="nav-add" bind:this={addTrigger} disabled={loading || !!loadError} onclick={(event) => startAddExpense(event.currentTarget)}>
+				<button class="nav-add" bind:this={addTrigger} disabled={!ready || savingCurrency || savingPassword} onclick={(event) => startAddExpense(event.currentTarget)}>
 					<span aria-hidden="true">+</span> Add expense
 				</button>
-				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory}>
+				<button class:active={view === 'history'} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || savingCurrency || savingPassword}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></svg>
 					History
 				</button>
 			</nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
-					<button class="profile-trigger" bind:this={profileTrigger} aria-label="Profile" aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown}>{Array.from(session.email)[0]?.toUpperCase()}</button>
+					<button class="profile-trigger" bind:this={profileTrigger} aria-label="Profile" aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={loading || busy}>{Array.from(session.email)[0]?.toUpperCase()}</button>
 					{#if profileMenuOpen}
 						<div class="profile-menu" role="menu" tabindex="-1" aria-label="Profile" onkeydown={profileMenuKeydown}>
-							<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>
+							{#if ready}<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>{/if}
 							<button role="menuitem" onclick={chooseSignOut}>Sign out</button>
 						</div>
 					{/if}
@@ -503,7 +523,7 @@
 		<section class="auth" aria-labelledby="load-error-title">
 			<h1 id="load-error-title">Your ledger is unavailable.</h1>
 			<p class="error" role="alert">{loadError}</p>
-			<button class="primary" onclick={loadSession}>Retry</button>
+			<button class="primary" disabled={busy} onclick={loadSession}>Retry</button>
 		</section>
 	{:else if !session}
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
@@ -527,8 +547,10 @@
 					{#snippet recovery()}
 						{#if saveUnknown}
 							<div>
-								<p class="error" role="alert">Save status unknown. Check History before you try again.</p>
-								<button class="quiet" type="button" onclick={checkHistory}>Check History (draft kept)</button>
+								<p class="error" role="alert">{editing
+									? 'Save status unknown. You can save these changes again.'
+									: 'Save status unknown. Saving again can create a duplicate, even if History does not show the expense.'}</p>
+								<button class="quiet" type="button" onclick={checkHistory}>View History (draft kept)</button>
 							</div>
 						{/if}
 					{/snippet}
@@ -541,15 +563,17 @@
 			{/snippet}
 		</ExpenseSheet>
 		{#if confirmingDelete}
-			<ExpenseDeleteDialog expense={confirmingDelete} onCancel={cancelDelete} onDeleted={() => void finishDelete(true)} />
+			<ExpenseDeleteDialog expense={confirmingDelete} onCancel={cancelDelete} onDone={finishDelete} />
 		{/if}
 		{#if suspended}<div class="toast"><button id="return-to-draft" class="quiet" onclick={() => returnToDraft()}>Return to draft</button></div>{/if}
 		{#if toast}
 			<div class="toast">
 				<span role="status">{toast.message}</span>
 				{#if toast.expense}<button class="quiet" onclick={() => toast?.expense && editExpense(toast.expense, addTrigger)}>Edit</button>{/if}
-				{#if toast.filteredOut}
+				{#if toast.location === 'filtered'}
 					<p>It doesn't match these filters. <button class="quiet" onclick={() => { toast = null; void history.clear(); }}>Clear filters</button></p>
+				{:else if toast.location === 'outside-window'}
+					<p>It may be outside the loaded results.</p>
 				{/if}
 			</div>
 		{/if}

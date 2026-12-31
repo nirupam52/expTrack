@@ -107,7 +107,7 @@
 	{/if}
 	{#each groups as group (group.date)}
 		<h3><time datetime={group.date}>{day.format(new Date(group.date))}</time></h3>
-		<ul class="row-list">
+		<ul class="row-list" inert={history.refreshing}>
 			{#each group.expenses as expense (expense.id)}
 				{@const name = categoryNames.get(expense.categoryId) ?? 'Unknown category'}
 				<li class="ledger-row">

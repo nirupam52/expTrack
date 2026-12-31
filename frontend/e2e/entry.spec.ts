@@ -129,8 +129,9 @@ for (const failure of [400, 500, 502, 503, 504, 'abort'] as const) {
 		await sheet.getByRole('button', { name: 'Yesterday' }).click();
 		await sheet.getByLabel('Note (optional)').fill('Private note');
 		try {
-			await sheet.getByRole('button', { name: 'Save expense', exact: true }).dblclick();
+			await sheet.getByRole('button', { name: failure === 'abort' ? 'Save + another' : 'Save expense', exact: true }).dblclick();
 			await expect(sheet.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+			await expect(sheet.getByLabel('Amount')).toBeDisabled();
 			await expect(sheet.getByRole('button', { name: 'Close expense sheet' })).toBeDisabled();
 			await page.keyboard.press('Escape');
 			await expect(sheet).toBeVisible();
@@ -141,12 +142,13 @@ for (const failure of [400, 500, 502, 503, 504, 'abort'] as const) {
 			await expect(sheet.getByRole('alert')).toHaveText('No decimal places allowed');
 			await expect(sheet.getByLabel('Amount')).toBeFocused();
 		} else {
-			await expect(sheet.getByRole('alert')).toHaveText('Save status unknown. Check History before you try again.');
+			await expect(sheet.getByRole('alert')).toContainText('Saving again can create a duplicate');
 			if (failure === 'abort') {
-				await sheet.getByRole('button', { name: 'Check History (draft kept)' }).click();
+				await sheet.getByRole('button', { name: 'View History (draft kept)' }).click();
 				await expect(sheet).toBeHidden();
 				await page.getByRole('button', { name: 'Return to draft' }).click();
 				await expect(sheet.getByLabel('Amount')).toBeFocused();
+				await expect(sheet.getByRole('alert')).toContainText('Saving again can create a duplicate');
 				expect(await page.evaluate(() => [Object.keys(localStorage), Object.keys(sessionStorage)])).toEqual([[], []]);
 			}
 		}

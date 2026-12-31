@@ -107,15 +107,75 @@ test('drills into the inclusive leap month and starts unfiltered on normal entry
 	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market&categoryId=1&currency=EUR&from=2024-02-01&to=2024-02-29');
 
 	history.draft.query = 'unapplied';
-	history.leave();
-	await history.resume();
-	expect(history.draft.query).toBe('Market');
+	await history.refresh();
+	expect(history.draft.query).toBe('unapplied');
 	expect(calls.at(-1)?.url).toBe('/api/expenses?query=Market&categoryId=1&currency=EUR&from=2024-02-01&to=2024-02-29');
 
 	await history.open();
 	expect(calls.at(-1)?.url).toBe('/api/expenses');
 	expect(history.draft.query).toBe('');
 	expect(history.filters.currency).toBe('');
+});
+
+test('refreshes only the loaded window and retries from page one on failure', async () => {
+	const history = new ExpenseHistoryState();
+	let failSecondPage = false;
+	const calls = stubFetch((url) => {
+		const page = Number(new URL(url, 'http://localhost').searchParams.get('cursor') ?? 0) + 1;
+		if (failSecondPage && page === 2) return errorResponse(500);
+		return jsonResponse({ items: [{ ...market, id: page }], nextCursor: String(page) });
+	});
+	await history.open();
+	await history.loadMore();
+	await history.loadMore();
+	const start = calls.length;
+	await history.refresh();
+	expect(calls.slice(start).map(({ url }) => url)).toEqual([
+		'/api/expenses', '/api/expenses?cursor=1', '/api/expenses?cursor=2'
+	]);
+	expect(history.expenses.map(({ id }) => id)).toEqual([1, 2, 3]);
+	expect(history.canLoadMore).toBe(true);
+
+	failSecondPage = true;
+	await history.refresh();
+	expect(history.failed).toBe(true);
+	expect(history.expenses).toEqual([]);
+	await history.reload();
+	expect(calls.at(-1)?.url).toBe('/api/expenses');
+	expect(history.expenses.map(({ id }) => id)).toEqual([1]);
+
+	history.leave();
+	const afterLeave = calls.length;
+	await history.refresh();
+	expect(calls).toHaveLength(afterLeave);
+});
+
+test.each(['page one', 'append', 'refresh'] as const)('a mutation refresh supersedes a pending %s', async (kind) => {
+	const previous = Promise.withResolvers<unknown>();
+	const history = new ExpenseHistoryState();
+	let hold = kind === 'page one';
+	const calls = stubFetch(() => {
+		if (hold) {
+			hold = false;
+			return previous.promise;
+		}
+		return jsonResponse({ items: [train], nextCursor: 'older-page' });
+	});
+	let pending;
+	if (kind === 'page one') pending = history.open();
+	else {
+		await history.open();
+		hold = true;
+		pending = kind === 'append' ? history.loadMore() : history.refresh();
+	}
+	const start = calls.length;
+	await history.refresh();
+	expect(calls.slice(start).map(({ url }) => url)).toEqual(['/api/expenses']);
+	previous.resolve(jsonResponse({ items: [market], nextCursor: 'stale-page' }));
+	await pending;
+	expect(history.expenses).toEqual([train]);
+	await history.loadMore();
+	expect(calls.at(-1)?.url).toBe('/api/expenses?cursor=older-page');
 });
 
 test('chip changes preserve the applied search without submitting the draft', async () => {

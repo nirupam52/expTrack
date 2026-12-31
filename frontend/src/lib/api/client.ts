@@ -74,26 +74,43 @@ export function put<T>(path: string, body: unknown, responseSchema: ZodType<T>):
 	return mutate('PUT', path, body, responseSchema) as Promise<T>;
 }
 
-export function del(path: string): Promise<void> {
-	return mutate('DELETE', path);
+export async function del(path: string): Promise<'deleted' | 'absent'> {
+	const response = await sendMutation('DELETE', path);
+	if (response.status === 204) return 'deleted';
+	if (response.status === 404) return 'absent';
+	if (!response.ok) throw await mutationError(response);
+	throw new MutationUnconfirmedError(new Error(`Unexpected DELETE status ${response.status}`));
 }
 
-async function mutate<T>(
-	method: 'POST' | 'PUT' | 'DELETE',
-	path: string,
-	body?: unknown,
-	responseSchema?: ZodType<T>,
-	contentType = 'application/json'
-): Promise<T | void> {
+async function mutationError(response: Response) {
+	const cause = await responseError(response);
+	return response.status < 500 && response.status !== 408 ? cause : new MutationUnconfirmedError(cause);
+}
+
+async function sendMutation(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, contentType = 'application/json') {
 	const headers: Record<string, string> = { 'X-CSRF-TOKEN': await csrfToken() };
 	if (body !== undefined) headers['Content-Type'] = contentType;
 	const encoded = body === undefined ? undefined : requestBody(body, contentType);
 	try {
-		const response = await fetch(path, { method, credentials: 'same-origin', headers, body: encoded });
-		if (!response.ok) throw await responseError(response);
-		return responseSchema ? await parseJson(response, responseSchema) : undefined;
+		return await fetch(path, { method, credentials: 'same-origin', headers, body: encoded });
 	} catch (cause) {
-		if (cause instanceof HttpError && cause.status < 500 && cause.status !== 408) throw cause;
+		throw new MutationUnconfirmedError(cause);
+	}
+}
+
+async function mutate<T>(
+	method: 'POST' | 'PUT',
+	path: string,
+	body?: unknown,
+	responseSchema?: ZodType<T>,
+	contentType?: string
+): Promise<T | void> {
+	const response = await sendMutation(method, path, body, contentType);
+	if (!response.ok) throw await mutationError(response);
+	if (!responseSchema) return;
+	try {
+		return await parseJson(response, responseSchema);
+	} catch (cause) {
 		throw new MutationUnconfirmedError(cause);
 	}
 }
