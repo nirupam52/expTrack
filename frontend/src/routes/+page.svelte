@@ -2,7 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { HttpError, MutationUnconfirmedError } from '$lib/api/client';
-	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft, ExpenseHistoryFilters } from '$lib/api/types';
+	import type { AccountPasswords, AuthSubmission, Expense, ExpenseDraft } from '$lib/api/types';
+	import { ExpenseHistoryState } from '$lib/state/expense-history.svelte';
 	import { session as sessionStore } from '$lib/state/session.svelte';
 	import { ledger } from '$lib/state/ledger.svelte';
 	import AuthForm from '$lib/components/AuthForm.svelte';
@@ -19,7 +20,7 @@
 		message: string;
 	};
 	type View = 'dashboard' | 'add' | 'history' | 'account';
-	const emptyHistoryFilters: ExpenseHistoryFilters = { query: '', categoryId: null, currency: '', from: '', to: '' };
+	const history = new ExpenseHistoryState();
 
 	let session = $derived(sessionStore.current);
 	let categories = $derived(ledger.categories);
@@ -34,14 +35,12 @@
 	let accountDirty = $state(false);
 	let savingCurrency = $state(false);
 	let savingPassword = $state(false);
+	let signingOut = $state(false);
+	let busy = $derived(submitting || savingCurrency || savingPassword || signingOut);
+	let ready = $derived(!!session && !loading && !loadError);
 	let currencyError = $state('');
 	let passwordError = $state('');
 	let authNotice = $state('');
-	let historyFilters = $state<ExpenseHistoryFilters>({ ...emptyHistoryFilters });
-
-	// Bumped only by explicit viewHistory calls (nav reset, dashboard drill-down); user-applied
-	// filters reported via onFiltersChange update historyFilters without remounting ExpenseHistory.
-	let historyRemount = $state(0);
 	let toast = $state<Toast | null>(null);
 	let toastSequence = 0;
 	let profileMenuOpen = $state(false);
@@ -52,9 +51,25 @@
 		void loadSession();
 	});
 
+	function resetSession() {
+		history.release();
+		view = 'dashboard';
+		editing = null;
+		formDirty = false;
+		accountDirty = false;
+		loadError = '';
+		signOutError = '';
+		error = '';
+		currencyError = '';
+		passwordError = '';
+		authNotice = '';
+		toast = null;
+		profileMenuOpen = false;
+	}
+
 	async function loadSession() {
 		loading = true;
-		loadError = '';
+		resetSession();
 		try {
 			await sessionStore.load();
 		} catch {
@@ -73,6 +88,7 @@
 	}
 
 	async function authenticate({ mode, email, password, defaultCurrency }: AuthSubmission) {
+		if (busy || loading) return;
 		error = '';
 		authNotice = '';
 		submitting = true;
@@ -123,10 +139,6 @@
 	async function deleteExpense(expense: Expense) {
 		try {
 			await ledger.remove(expense.id);
-			if (editing?.id === expense.id) {
-				editing = null;
-				error = '';
-			}
 			showToast('success', 'Expense deleted.');
 			return true;
 		} catch {
@@ -154,33 +166,54 @@
 	}
 
 	async function signOut() {
-		if (!canLeaveForm()) return;
+		if (loading || !canLeaveForm()) return;
 		signOutError = '';
+		signingOut = true;
 		try {
 			await sessionStore.signOut();
-			editing = null;
-			view = 'dashboard';
-			formDirty = false;
-			accountDirty = false;
-			authNotice = '';
+			resetSession();
 		} catch {
 			signOutError = 'Could not sign out. Please try again.';
+		} finally {
+			signingOut = false;
 		}
 	}
 
-	function viewHistory(filters: Partial<ExpenseHistoryFilters> = {}) {
-		if (!canLeaveForm()) return;
-		historyFilters = { ...emptyHistoryFilters, ...filters };
-		historyRemount += 1;
+	function enterHistory() {
+		if (!ready || !canLeaveForm()) return false;
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
 		view = 'history';
+		return true;
+	}
+
+	function viewHistory() {
+		if (enterHistory()) void history.open();
+	}
+
+	function viewCategoryHistory(categoryId: number, month: string, currency: string) {
+		if (enterHistory()) void history.drillDown(categoryId, month, currency);
+	}
+
+	function editExpense(expense: Expense) {
+		history.leave();
+		editing = expense;
+		error = '';
+		view = 'add';
+	}
+
+	function returnToHistory() {
+		editing = null;
+		error = '';
+		formDirty = false;
+		void history.resume();
+		view = 'history';
 	}
 
 	function startAddExpense() {
-		if (view === 'add') return;
-		if (!canLeaveForm()) return;
+		if (view === 'add' || !ready || !canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -189,7 +222,8 @@
 	}
 
 	function viewDashboard() {
-		if (!canLeaveForm()) return;
+		if (!ready || !canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		formDirty = false;
 		accountDirty = false;
@@ -197,15 +231,15 @@
 	}
 
 	function canLeaveForm() {
-		if (submitting) return false;
+		if (busy) return false;
 		if (view === 'add') return !formDirty || window.confirm('Discard the changes to this expense?');
 		if (view === 'account') return !accountDirty || window.confirm('Discard the changes to your account settings?');
 		return true;
 	}
 
 	function openAccountSettings() {
-		if (view === 'account') return;
-		if (!canLeaveForm()) return;
+		if (view === 'account' || !ready || !canLeaveForm()) return;
+		if (view === 'history') history.leave();
 		editing = null;
 		error = '';
 		formDirty = false;
@@ -216,6 +250,7 @@
 	}
 
 	async function saveDefaultCurrency(currency: string) {
+		if (busy) return false;
 		currencyError = '';
 		savingCurrency = true;
 		try {
@@ -232,14 +267,12 @@
 	}
 
 	async function changePassword(passwords: AccountPasswords) {
+		if (busy) return false;
 		passwordError = '';
 		savingPassword = true;
 		try {
 			await sessionStore.changePassword(passwords);
-			view = 'dashboard';
-			editing = null;
-			formDirty = false;
-			accountDirty = false;
+			resetSession();
 			authNotice = 'Password changed. Sign in again.';
 			return true;
 		} catch (cause) {
@@ -315,27 +348,22 @@
 		event.preventDefault();
 		event.returnValue = '';
 	}
-
-	function monthEnd(month: string) {
-		const [year, monthNumber] = month.split('-').map(Number);
-		return `${month}-${new Date(Date.UTC(year, monthNumber, 0)).getUTCDate().toString().padStart(2, '0')}`;
-	}
 </script>
 
 <svelte:window onpointerdown={handleWindowPointerDown} onbeforeunload={warnBeforeUnload} />
 <svelte:head><title>ExpTrack</title><meta name="description" content="A private place to record everyday spending." /></svelte:head>
 
-<main class="app">
+<main class="app" inert={signingOut}>
 	<header>
 		<a class="brand" href={resolve('/')} onclick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); viewDashboard(); }}>ExpTrack</a>
 		{#if session}
-			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={submitting}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={submitting}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={() => viewHistory()} disabled={submitting}>History</button></nav>
+			<nav class="bottom-nav" aria-label="Main navigation"><button class={{ active: view === 'dashboard' }} aria-current={view === 'dashboard' ? 'page' : undefined} onclick={viewDashboard} disabled={!ready || busy}>Dashboard</button><button class={{ active: view === 'add' }} aria-current={view === 'add' ? 'page' : undefined} onclick={startAddExpense} disabled={!ready || busy}>Add expense</button><button class={{ active: view === 'history' }} aria-current={view === 'history' ? 'page' : undefined} onclick={viewHistory} disabled={!ready || busy}>History</button></nav>
 			<div class="account-actions">
 				<div class="profile-menu-wrap" bind:this={profileMenuWrap} onfocusout={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeProfileMenu(); }}>
-					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={submitting}>Profile</button>
+					<button class="quiet" bind:this={profileTrigger} aria-haspopup="menu" aria-expanded={profileMenuOpen} onclick={() => void toggleProfileMenu()} onkeydown={profileTriggerKeydown} disabled={loading || busy}>Profile</button>
 					{#if profileMenuOpen}
 						<div class="profile-menu" role="menu" tabindex="-1" aria-label="Profile" onkeydown={profileMenuKeydown}>
-							<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>
+							{#if ready}<button role="menuitem" onclick={chooseAccountSettings}>Account settings</button>{/if}
 							<button role="menuitem" onclick={chooseSignOut}>Sign out</button>
 						</div>
 					{/if}
@@ -351,22 +379,22 @@
 		<section class="auth" aria-labelledby="load-error-title">
 			<h1 id="load-error-title">Your ledger is unavailable.</h1>
 			<p class="error" role="alert">{loadError}</p>
-			<button class="primary" onclick={loadSession}>Retry</button>
+			<button class="primary" disabled={busy} onclick={loadSession}>Retry</button>
 		</section>
 	{:else if !session}
 		<AuthForm {submitting} {error} notice={authNotice} onSubmit={authenticate} onModeChange={() => error = ''} />
 	{:else}
 		{#if view === 'dashboard'}
-			<Dashboard onAddExpense={startAddExpense} onViewHistory={() => viewHistory()} onViewCategory={(categoryId, month, currency) => viewHistory({ categoryId, currency, from: `${month}-01`, to: monthEnd(month) })} />
+			<Dashboard onAddExpense={startAddExpense} onViewHistory={viewHistory} onViewCategory={viewCategoryHistory} />
 		{:else if view === 'add'}
 			<section class="ledger" aria-labelledby="add-expense-title">
 				<div class="heading"><div><p class="eyebrow">{editing ? 'Correction' : 'Your ledger'}</p><h1 id="add-expense-title">{editing ? 'Edit expense' : 'Add an expense'}</h1></div><p>{editing?.currency ?? session.defaultCurrency}</p></div>
-				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={() => { editing = null; error = ''; formDirty = false; view = 'history'; }} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
+				{#if editing}{#key editing.id}<ExpenseForm {categories} initial={{ title: editing.title, amount: amountForInput(editing), categoryId: editing.categoryId, date: editing.date, note: editing.note ?? '', currency: editing.currency }} {submitting} {error} submitLabel="Save changes" onCancel={returnToHistory} onDirty={() => formDirty = true} onSubmit={updateExpense} />{/key}{:else}<ExpenseForm {categories} initial={{ title: '', amount: '', categoryId: categories[0]?.id ?? null, date: today(), note: '', currency: session.defaultCurrency }} {submitting} {error} onDirty={() => formDirty = true} onSubmit={addExpense} />{/if}
 			</section>
 		{:else if view === 'account'}
 			<AccountSettings account={session} {savingCurrency} {savingPassword} {currencyError} {passwordError} onDirty={(dirty) => accountDirty = dirty} onSaveCurrency={saveDefaultCurrency} onChangePassword={changePassword} />
 		{:else}
-			{#key historyRemount}<ExpenseHistory initialFilters={historyFilters} onEdit={(expense) => { editing = expense; error = ''; view = 'add'; }} onDelete={deleteExpense} onFiltersChange={(filters) => historyFilters = filters} />{/key}
+			<ExpenseHistory {history} onEdit={editExpense} onDelete={deleteExpense} />
 		{/if}
 		{#if toast}<p class:toast-error={toast.kind === 'error'} class="toast" role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>{/if}
 	{/if}

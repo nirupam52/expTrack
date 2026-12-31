@@ -106,7 +106,7 @@
 		</label>
 		{#if currencyMessage}<p class="error" role="alert">{currencyMessage}</p>{/if}
 		{#if currencyStatus}<p class="status-note" role="status">{currencyStatus}</p>{/if}
-		<div class="form-actions"><button class="primary" disabled={savingCurrency}>{savingCurrency ? 'Saving…' : 'Save default currency'}</button></div>
+		<div class="form-actions"><button class="primary" disabled={savingCurrency || savingPassword}>{savingCurrency ? 'Saving…' : 'Save default currency'}</button></div>
 	</form>
 	<form class="form-stack" novalidate onsubmit={submitPassword}>
 		<h2>Password</h2>
@@ -123,6 +123,6 @@
 			<input bind:value={newPasswordConfirmation} type="password" autocomplete="new-password" required />
 		</label>
 		{#if passwordMessage}<p class="error" role="alert">{passwordMessage}</p>{/if}
-		<div class="form-actions"><button class="primary" disabled={savingPassword}>{savingPassword ? 'Saving…' : 'Change password'}</button></div>
+		<div class="form-actions"><button class="primary" disabled={savingCurrency || savingPassword}>{savingPassword ? 'Saving…' : 'Change password'}</button></div>
 	</form>
 </section>
